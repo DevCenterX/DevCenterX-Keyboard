@@ -57,10 +57,12 @@ secciones con iconos vectoriales y poco texto.
 - Mayúsculas: shift, doble toque para bloqueo y autocapitalizar.
 - Barra superior con iconos vectoriales: menú, portapapeles, traductor,
   editar texto (cursor, seleccionar, cortar, copiar, pegar) y micrófono.
-- Portapapeles local: historial, fijar, tiempos, borrar y pegar con un
-  toque. No guarda códigos de 4 a 8 dígitos ni clips sensibles.
-- Traductor local ES↔EN/PT/FR, sin internet. Es un diccionario propio de
-  frases y palabras frecuentes, no un traductor en la nube.
+- Portapapeles local estilo Gboard: tarjetas en 2 columnas, interruptor
+  de historial, modo editar con lápiz, fijar/borrar, icono de enlace en
+  URL y pegar con un toque. No guarda códigos sensibles.
+- Traductor local con píldoras de idioma y campo propio: ES→EN/PT/FR y
+  EN→ES, traducción en vivo y ✓ para insertar. Sin internet: es un
+  diccionario propio de frases y palabras frecuentes, no nube.
 - Dictado por voz es-MX con el reconocimiento del teléfono.
 - Emojis por categorías, recientes, kaomoji y buscador. Sin GIFs: exigen
   servidor y este teclado no usa internet.

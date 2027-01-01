@@ -51,7 +51,13 @@ public class KeyboardService extends InputMethodService {
     private Field field = Field.NORMAL;
     private Theme theme;
     private MatrixLayout root;
-    private LinearLayout toolbarBox, keysBox, panelBox;
+    private LinearLayout headerBox, toolbarBox, keysBox, panelBox;
+    // Paneles estilo captura: estado sin mover la altura total.
+    private boolean clipEditMode;
+    private String clipActionText;
+    private int langPicker; // 0 cerrado, 1 origen, 2 destino
+    private String translateNotice = "";
+    private TextView translateInputView, translateResultView;
     private FrameLayout contentBox;
     private int emojiCat = 1;
     private boolean emojiSearch;
@@ -121,6 +127,12 @@ public class KeyboardService extends InputMethodService {
         int side = Math.round(getResources().getDisplayMetrics().widthPixels * 0.15f);
         root.setPadding("right".equals(one) ? side : 0, 0, "left".equals(one) ? side : 0, 0);
         root.touchHook = this::handleRootTouch;
+        // Cabecera traductor (idiomas + campo): peso 0 en reposo; al abrir
+        // crece dentro del mismo rectángulo y las filas se comprimen.
+        headerBox = new LinearLayout(this);
+        headerBox.setOrientation(LinearLayout.VERTICAL);
+        headerBox.setVisibility(View.GONE);
+        root.addView(headerBox, new LinearLayout.LayoutParams(-1, 0, 0f));
         toolbarBox = new LinearLayout(this);
         toolbarBox.setOrientation(LinearLayout.HORIZONTAL);
         toolbarBox.setGravity(Gravity.CENTER_VERTICAL);
@@ -144,6 +156,11 @@ public class KeyboardService extends InputMethodService {
         currentWord.setLength(0);
         previousWord = "";
         translateMode = false;
+        clipEditMode = false;
+        clipActionText = null;
+        langPicker = 0;
+        translateNotice = "";
+        translateBuffer.setLength(0);
         emojiSearch = false;
         symbolPage = 0;
         layout = (field == Field.NUMERIC || field == Field.PHONE) ? Layout.SYMBOLS : Layout.LETTERS;
@@ -215,9 +232,15 @@ public class KeyboardService extends InputMethodService {
     private void buildToolbar() {
         if (toolbarBox == null) return;
         toolbarBox.removeAllViews();
+        // Portapapeles: la barra ES su cabecera captura (atrás/título/
+        // interruptor/lápiz) en el mismo hueco de 132. Nada se mueve.
+        if (layout == Layout.CLIPBOARD) { buildClipboardHeader(); return; }
+        toolbarBox.setPadding(0, 0, 0, 0);
+        if (translateMode && (layout == Layout.LETTERS || layout == Layout.SYMBOLS))
+            updateTranslateTexts();
         boolean typing = currentWord.length() > 0;
         boolean hasNext = !previousWord.isEmpty() && Brain.NEXT.containsKey(Brain.norm(previousWord));
-        boolean showSuggest = !passwordField && !translateMode && !listening && !emojiSearch
+        boolean showSuggest = !passwordField && !listening && !emojiSearch
                 && layout == Layout.LETTERS && Store.bool(this, "suggestions", true)
                 && (typing || hasNext);
         // Cuadrícula siempre en su sitio (izquierda, como captura).
@@ -257,24 +280,7 @@ public class KeyboardService extends InputMethodService {
                 }
             }
             toolbarBox.addView(results, new LinearLayout.LayoutParams(0, -1, 3f));
-        } else if (translateMode && layout == Layout.LETTERS) {
-            String pair = Store.prefs(this).getString("translate_pair", "es-en");
-            String in = translateBuffer.toString();
-            String out = Brain.translate(in, pair);
-            String label = pair.toUpperCase(Locale.ROOT).replace("-", "→") + "  "
-                    + (in.isEmpty() ? "Escribe para traducir" : in + "  →  " + out);
-            TextView strip = toolbarText(label, 3f);
-            strip.setContentDescription("Traductor " + pair + ". Toca para cambiar idioma");
-            strip.setClickable(true);
-            strip.setOnClickListener(v -> {
-                buzz(v);
-                String[] pairs = {"es-en", "en-es", "es-pt", "es-fr"};
-                int idx = java.util.Arrays.asList(pairs).indexOf(pair);
-                Store.prefs(this).edit().putString("translate_pair", pairs[(idx + 1) % 4]).apply();
-                buildToolbar();
-            });
-            toolbarBox.addView(strip);
-        } else if (passwordField) {
+        } else if (passwordField && !translateMode) {
             LinearLayout box = new LinearLayout(this);
             box.setGravity(Gravity.CENTER);
             Icons.IconView lock = new Icons.IconView(this, Icons.Kind.LOCK, theme.iconMuted);
@@ -314,18 +320,16 @@ public class KeyboardService extends InputMethodService {
             }
         } else {
             toolbarBox.addView(toolIcon(Icons.Kind.CLIPBOARD, "Portapapeles",
-                    layout == Layout.CLIPBOARD, Gravity.CENTER, () -> {
-                        layout = layout == Layout.CLIPBOARD ? Layout.LETTERS : Layout.CLIPBOARD; render();
-                    }));
+                    false, Gravity.CENTER, this::openClipboard));
+            // Traductor activo: píldora azul como captura.
             toolbarBox.addView(toolIcon(Icons.Kind.TRANSLATE, "Traductor local",
                     translateMode, Gravity.CENTER, () -> {
-                        if (passwordField) { toast("Traductor desactivado en contraseñas"); return; }
-                        translateMode = true; layout = Layout.LETTERS;
-                        translateBuffer.setLength(0); currentWord.setLength(0);
-                        render();
-                    }));
+                        if (translateMode) { cancelTranslator(); return; }
+                        openTranslator();
+                    }, translateMode));
             toolbarBox.addView(toolIcon(Icons.Kind.CURSOR, "Editar texto y mover cursor",
                     layout == Layout.CURSOR, Gravity.CENTER, () -> {
+                        if (translateMode) { toast("En el traductor escribes al final del campo"); return; }
                         layout = layout == Layout.CURSOR ? Layout.LETTERS : Layout.CURSOR; render();
                     }));
         }
@@ -364,11 +368,28 @@ public class KeyboardService extends InputMethodService {
     }
 
     private View toolIcon(Icons.Kind kind, String desc, boolean active, int gravity, Runnable action) {
+        return toolIcon(kind, desc, active, gravity, action, false);
+    }
+
+    private View toolIcon(Icons.Kind kind, String desc, boolean active, int gravity,
+                          Runnable action, boolean bluePill) {
         FrameLayout cell = new FrameLayout(this);
         cell.setLayoutParams(new LinearLayout.LayoutParams(0, -1, 1f));
         cell.setContentDescription(desc);
         cell.setClickable(true);
         cell.setFocusable(true);
+        if (bluePill) {
+            // Píldora azul centrada, como el traductor de la captura.
+            FrameLayout pill = new FrameLayout(this);
+            pill.setBackground(theme.keyBg(theme.enterFill, theme.enterPressed, 999, this));
+            FrameLayout.LayoutParams pp = new FrameLayout.LayoutParams(dp(64), dp(40), Gravity.CENTER);
+            cell.addView(pill, pp);
+            Icons.IconView icon = new Icons.IconView(this, kind, 0xffffffff);
+            icon.setColors(0xffffffff, 0xffffffff);
+            pill.addView(icon, new FrameLayout.LayoutParams(dp(26), dp(26), Gravity.CENTER));
+            cell.setOnClickListener(v -> { buzz(v); action.run(); });
+            return cell;
+        }
         if (active) cell.setBackground(theme.rounded(theme.chipActive, 16, this));
         Icons.IconView icon = new Icons.IconView(this, kind,
                 active ? theme.primary : theme.iconTint);
@@ -384,8 +405,22 @@ public class KeyboardService extends InputMethodService {
     private void pressScale(View v) { /* v3: cero desplazamiento */ }
 
     // ---------------- Render ----------------
+    /** Pesos internos del rectángulo fijo (total 681 siempre):
+     *  normal 0+132+549 · traductor 176+92+413 (filas comprimidas). */
+    private void applyWeights() {
+        boolean translator = translateMode
+                && (layout == Layout.LETTERS || layout == Layout.SYMBOLS);
+        headerBox.setVisibility(translator ? View.VISIBLE : View.GONE);
+        ((LinearLayout.LayoutParams) headerBox.getLayoutParams()).weight = translator ? 176f : 0f;
+        ((LinearLayout.LayoutParams) toolbarBox.getLayoutParams()).weight = translator ? 92f : 132f;
+        ((LinearLayout.LayoutParams) contentBox.getLayoutParams()).weight = translator ? 413f : 549f;
+        if (translator) buildTranslateHeader(); else headerBox.removeAllViews();
+        root.requestLayout();
+    }
+
     private void render() {
         if (root == null) return;
+        applyWeights();
         buildToolbar();
         letterViews.clear();
         deleteView = null;
@@ -702,7 +737,8 @@ public class KeyboardService extends InputMethodService {
                 || action == EditorInfo.IME_ACTION_SEARCH || action == EditorInfo.IME_ACTION_GO
                 || action == EditorInfo.IME_ACTION_SEND || action == EditorInfo.IME_ACTION_NEXT
                 || action == EditorInfo.IME_ACTION_DONE;
-        FrameLayout enter = iconKey(arrow ? Icons.Kind.ENTER : Icons.Kind.RETURN, 1.36f,
+        FrameLayout enter = iconKey(translateMode ? Icons.Kind.CHECK
+                        : arrow ? Icons.Kind.ENTER : Icons.Kind.RETURN, 1.36f,
                 theme.enterFill, theme.enterPressed, 0xffffffff,
                 translateMode ? "Insertar traducción" : "Enter", this::onEnter);
         enter.setBackground(theme.keyBg(theme.enterFill, theme.enterPressed, 999, this));
@@ -886,11 +922,12 @@ public class KeyboardService extends InputMethodService {
     private void typeText(String s) {
         if (s == null || s.isEmpty()) return;
         if (translateMode) {
+            translateNotice = "";
             translateBuffer.append(s);
-            if (s.length() == 1 && Character.isLetter(s.charAt(0)))
+            if (s.length() == 1 && Character.isLetter(s.charAt(0))) {
+                if (currentWord.length() == 0) wordCapitalized = Character.isUpperCase(s.charAt(0));
                 currentWord.append(s.toLowerCase(Locale.ROOT));
-            else if (!Character.isLetterOrDigit(s.charAt(0))) currentWord.setLength(0);
-            buildToolbar();
+            } else if (!Character.isLetterOrDigit(s.charAt(0))) currentWord.setLength(0);
             if (shift && !capsLock && s.length() == 1 && Character.isLetter(s.charAt(0))) {
                 shift = false; render();
             } else buildToolbar();
@@ -931,9 +968,21 @@ public class KeyboardService extends InputMethodService {
     private void onSpace() {
         long now = System.currentTimeMillis();
         if (translateMode) {
+            // Autocorrección también dentro del campo traductor.
+            if (Store.bool(this, "autocorrect", true) && currentWord.length() > 1) {
+                String fix = Brain.correctionFor(currentWord.toString());
+                if (fix != null && !fix.equals(currentWord.toString())
+                        && translateBuffer.length() >= currentWord.length()) {
+                    translateBuffer.delete(translateBuffer.length() - currentWord.length(),
+                            translateBuffer.length());
+                    translateBuffer.append(wordCapitalized && !fix.isEmpty()
+                            ? Character.toUpperCase(fix.charAt(0)) + fix.substring(1) : fix);
+                    currentWord.setLength(0);
+                    currentWord.append(fix);
+                }
+            }
             translateBuffer.append(' ');
             finishWord();
-            buildToolbar();
             buildToolbar();
             return;
         }
@@ -969,7 +1018,6 @@ public class KeyboardService extends InputMethodService {
         if (translateMode) {
             if (translateBuffer.length() > 0) translateBuffer.deleteCharAt(translateBuffer.length() - 1);
             if (currentWord.length() > 0) currentWord.deleteCharAt(currentWord.length() - 1);
-            buildToolbar();
             buildToolbar();
             return;
         }
@@ -1071,9 +1119,8 @@ public class KeyboardService extends InputMethodService {
         String height = Store.prefs(this).getString("kb_height", "normal");
         String one = Store.prefs(this).getString("one_hand", "off");
         Object[][] items = {
-            {Icons.Kind.CLIPBOARD, "Portapapeles", (Runnable) () -> { layout = Layout.CLIPBOARD; render(); }},
-            {Icons.Kind.TRANSLATE, "Traductor", (Runnable) () -> {
-                translateMode = true; layout = Layout.LETTERS; translateBuffer.setLength(0); render(); }},
+            {Icons.Kind.CLIPBOARD, "Portapapeles", (Runnable) this::openClipboard},
+            {Icons.Kind.TRANSLATE, "Traductor", (Runnable) this::openTranslator},
             {Icons.Kind.CURSOR, "Editar texto", (Runnable) () -> { layout = Layout.CURSOR; render(); }},
             {Icons.Kind.EMOJI, "Emojis", (Runnable) () -> { layout = Layout.EMOJI; render(); }},
             {Icons.Kind.SEARCH, "Buscar emoji", (Runnable) () -> {
@@ -1272,96 +1319,422 @@ public class KeyboardService extends InputMethodService {
         return shell;
     }
 
-    // ---------------- Portapapeles ----------------
-    private View clipboardPanel() {
-        LinearLayout shell = panelShell();
-        LinearLayout head = row();
-        head.setGravity(Gravity.CENTER_VERTICAL);
-        Icons.IconView icon = new Icons.IconView(this, Icons.Kind.CLIPBOARD, theme.primary);
-        icon.setColors(theme.primary, theme.secondary);
-        head.addView(icon, new LinearLayout.LayoutParams(dp(24), dp(24)));
-        TextView title = new TextView(this);
-        title.setText("  Portapapeles local");
-        title.setTextColor(theme.onSurface);
-        title.setTextSize(16);
-        title.setTypeface(Typeface.DEFAULT_BOLD);
-        head.addView(title, new LinearLayout.LayoutParams(0, dp(42), 1));
-        head.addView(chip(Icons.Kind.TRASH, "Limpiar", false, () -> {
-            List<Store.Clip> keep = new ArrayList<>();
-            for (Store.Clip c : Store.clips(this)) if (c.pinned) keep.add(c);
-            Store.saveClips(this, keep);
-            render();
-        }));
-        head.addView(chip(null, "ABC", false, () -> { layout = Layout.LETTERS; render(); }));
-        shell.addView(head);
+    // ---------------- Portapapeles estilo captura ----------------
+    private void openClipboard() {
+        clipEditMode = false;
+        clipActionText = null;
+        layout = Layout.CLIPBOARD;
+        render();
+    }
 
-        ScrollView scroll = new ScrollView(this);
-        LinearLayout box = new LinearLayout(this);
-        box.setOrientation(LinearLayout.VERTICAL);
-        if (!Store.bool(this, "clipboard_on", true)) {
-            box.addView(label("Historial desactivado en Ajustes. Lo copiado no se guarda."));
+    private void closeClipboard() {
+        if (clipEditMode || clipActionText != null) {
+            clipEditMode = false;
+            clipActionText = null;
+            render();
+            return;
         }
+        layout = Layout.LETTERS;
+        render();
+    }
+
+    /** Círculo translúcido de cabecera (atrás/interruptor/lápiz). */
+    private FrameLayout circleButton(Icons.Kind kind, String desc, boolean active,
+                                     int iconColor, Runnable action) {
+        FrameLayout cell = new FrameLayout(this);
+        cell.setLayoutParams(new LinearLayout.LayoutParams(dp(56), -1));
+        FrameLayout circle = new FrameLayout(this);
+        circle.setBackground(theme.keyBg(active ? theme.chipActive : theme.keyFill,
+                theme.keyPressed, 999, this));
+        circle.setContentDescription(desc);
+        circle.setClickable(true);
+        circle.setFocusable(true);
+        Icons.IconView icon = new Icons.IconView(this, kind, iconColor);
+        icon.setColors(iconColor, theme.primary);
+        circle.addView(icon, new FrameLayout.LayoutParams(dp(27), dp(27), Gravity.CENTER));
+        FrameLayout.LayoutParams cp = new FrameLayout.LayoutParams(dp(48), dp(48), Gravity.CENTER);
+        cell.addView(circle, cp);
+        circle.setOnClickListener(v -> { buzz(v); action.run(); });
+        return cell;
+    }
+
+    /** Cabecera captura en el hueco de la barra: ← Portapapeles · ⏻ · lápiz. */
+    private void buildClipboardHeader() {
+        toolbarBox.setPadding(dp(6), 0, dp(6), 0);
+        toolbarBox.addView(circleButton(Icons.Kind.BACK, "Volver al teclado", false,
+                theme.iconTint, this::closeClipboard));
+        TextView title = new TextView(this);
+        title.setText(clipEditMode ? "Editar" : "Portapapeles");
+        title.setTextColor(theme.onSurface);
+        title.setTextSize(24);
+        title.setEllipsize(android.text.TextUtils.TruncateAt.END);
+        title.setGravity(Gravity.CENTER_VERTICAL);
+        title.setMaxLines(1);
+        toolbarBox.addView(title, new LinearLayout.LayoutParams(0, -1, 1f));
+        boolean historyOn = Store.bool(this, "clipboard_on", true);
+        toolbarBox.addView(circleButton(
+                historyOn ? Icons.Kind.TOGGLE_ON : Icons.Kind.TOGGLE_OFF,
+                historyOn ? "Guardar historial: activado. Toca para apagar"
+                        : "Guardar historial: apagado. Toca para activar",
+                false, historyOn ? theme.iconTint : theme.iconMuted, () -> {
+                    Store.setBool(this, "clipboard_on", !historyOn);
+                    toast(!historyOn ? "Historial activado" : "Historial apagado: no se guarda lo nuevo");
+                    render();
+                }));
+        toolbarBox.addView(circleButton(Icons.Kind.PENCIL,
+                clipEditMode ? "Salir de editar" : "Editar: fijar o borrar",
+                clipEditMode, clipEditMode ? theme.primary : theme.iconTint, () -> {
+                    clipEditMode = !clipEditMode;
+                    clipActionText = null;
+                    render();
+                }));
+    }
+
+    private View clipboardPanel() {
         List<Store.Clip> clips = Store.clips(this);
+        boolean historyOn = Store.bool(this, "clipboard_on", true);
         if (clips.isEmpty()) {
             LinearLayout empty = new LinearLayout(this);
             empty.setOrientation(LinearLayout.VERTICAL);
             empty.setGravity(Gravity.CENTER);
-            empty.setPadding(0, dp(36), 0, dp(36));
+            empty.setPadding(dp(24), dp(12), dp(24), dp(12));
             Icons.IconView big = new Icons.IconView(this, Icons.Kind.CLIPBOARD, theme.iconMuted);
-            empty.addView(big, new LinearLayout.LayoutParams(dp(52), dp(52)));
-            empty.addView(label("Nada copiado todavía.\nCopia algo y aparecerá aquí."));
-            box.addView(empty);
+            big.setColors(theme.iconMuted, theme.primary);
+            empty.addView(big, new LinearLayout.LayoutParams(dp(56), dp(56)));
+            TextView t = label(historyOn
+                    ? "Nada copiado todavía.\nCopia algo y aparecerá aquí."
+                    : "Historial apagado.\nActiva el interruptor para guardar lo que copies.");
+            t.setTextSize(16);
+            t.setTextColor(theme.onSurface);
+            empty.addView(t);
+            return empty;
         }
-        for (Store.Clip clip : clips) {
-            LinearLayout item = row();
-            item.setBackground(theme.rounded(theme.chipFill, 16, this));
-            item.setPadding(dp(12), dp(8), dp(6), dp(8));
-            LinearLayout.LayoutParams ip = lp(-1, -2);
-            ip.setMargins(0, dp(3), 0, dp(3));
-            item.setLayoutParams(ip);
-            TextView text = new TextView(this);
-            text.setText(clip.text + "\n" + relativeTime(clip.time));
-            text.setTextColor(theme.onSurface);
-            text.setTextSize(14.5f);
-            text.setMaxLines(2);
-            text.setEllipsize(android.text.TextUtils.TruncateAt.END);
-            text.setContentDescription("Pegar: " + clip.text);
-            text.setOnClickListener(v -> {
-                buzz(v);
-                if (translateMode) {
-                    translateBuffer.append(clip.text);
-                    buildToolbar();
-                } else {
-                    InputConnection ic = getCurrentInputConnection();
-                    if (ic != null) ic.commitText(clip.text, 1);
-                }
-                layout = Layout.LETTERS;
-                render();
-            });
-            item.addView(text, new LinearLayout.LayoutParams(0, -2, 1));
-            item.addView(chip(Icons.Kind.PIN, clip.pinned ? "Fijado" : "Fijar", clip.pinned, () -> {
-                List<Store.Clip> next = new ArrayList<>();
-                for (Store.Clip c : Store.clips(this))
-                    next.add(c.text.equals(clip.text)
-                            ? new Store.Clip(c.text, !c.pinned, c.time) : c);
-                Store.saveClips(this, next);
-                render();
-            }));
-            item.addView(chip(Icons.Kind.TRASH, "", false, () -> {
+        ScrollView scroll = new ScrollView(this);
+        scroll.setVerticalScrollBarEnabled(false);
+        GridLayout grid = new GridLayout(this);
+        grid.setColumnCount(2);
+        grid.setPadding(dp(6), dp(2), dp(6), dp(8));
+        for (Store.Clip clip : clips) grid.addView(clipCard(clip));
+        scroll.addView(grid);
+        return scroll;
+    }
+
+    /** Tarjeta grande translúcida 2 columnas; fila inferior reservada
+     *  (tiempo + acciones) para que editar no mueva nada. */
+    private View clipCard(Store.Clip clip) {
+        boolean actions = clipEditMode || clip.text.equals(clipActionText);
+        LinearLayout card = new LinearLayout(this);
+        card.setOrientation(LinearLayout.VERTICAL);
+        card.setBackground(theme.keyBg(theme.surfaceLow, theme.keyPressed, 22, this));
+        card.setPadding(dp(14), dp(12), dp(14), dp(8));
+        card.setClickable(true);
+        card.setFocusable(true);
+        card.setContentDescription("Pegar: " + clip.text
+                + (clip.pinned ? ". Fijado" : "") + ". Toque largo para fijar o borrar");
+        GridLayout.LayoutParams gp = new GridLayout.LayoutParams();
+        gp.width = 0;
+        gp.height = dp(158);
+        gp.columnSpec = GridLayout.spec(GridLayout.UNDEFINED, 1f);
+        gp.setMargins(dp(5), dp(5), dp(5), dp(5));
+        card.setLayoutParams(gp);
+
+        LinearLayout top = new LinearLayout(this);
+        top.setOrientation(LinearLayout.HORIZONTAL);
+        top.setGravity(Gravity.CENTER_VERTICAL);
+        if (Store.isUrlClip(clip.text)) {
+            Icons.IconView link = new Icons.IconView(this, Icons.Kind.LINK, theme.iconTint);
+            link.setColors(theme.iconTint, theme.primary);
+            top.addView(link, new LinearLayout.LayoutParams(dp(20), dp(20)));
+        }
+        View spacer = new View(this);
+        top.addView(spacer, new LinearLayout.LayoutParams(0, dp(20), 1f));
+        if (clip.pinned && !actions) {
+            Icons.IconView pin = new Icons.IconView(this, Icons.Kind.PIN, theme.primary);
+            pin.setColors(theme.primary, theme.primary);
+            pin.setContentDescription("Fijado");
+            top.addView(pin, new LinearLayout.LayoutParams(dp(19), dp(19)));
+        }
+        card.addView(top);
+
+        TextView text = new TextView(this);
+        text.setText(clip.text);
+        text.setTextColor(theme.onSurface);
+        text.setTextSize(16.5f);
+        text.setLineSpacing(0, 1.12f);
+        text.setMaxLines(4);
+        text.setEllipsize(android.text.TextUtils.TruncateAt.END);
+        text.setGravity(Gravity.TOP);
+        card.addView(text, new LinearLayout.LayoutParams(-1, 0, 1f));
+
+        LinearLayout bottom = new LinearLayout(this);
+        bottom.setOrientation(LinearLayout.HORIZONTAL);
+        bottom.setGravity(Gravity.CENTER_VERTICAL);
+        TextView when = new TextView(this);
+        when.setText(relativeTime(clip.time));
+        when.setTextColor(theme.onSurfaceVariant);
+        when.setTextSize(12);
+        bottom.addView(when, new LinearLayout.LayoutParams(0, dp(36), 1f));
+        if (actions) {
+            bottom.addView(cardAction(Icons.Kind.PIN,
+                    clip.pinned ? "Desfijar" : "Fijar", clip.pinned, () -> {
+                        List<Store.Clip> next = new ArrayList<>();
+                        for (Store.Clip c : Store.clips(this))
+                            next.add(c.text.equals(clip.text)
+                                    ? new Store.Clip(c.text, !c.pinned, c.time) : c);
+                        Store.saveClips(this, next);
+                        toast(clip.pinned ? "Desfijado" : "Fijado");
+                        render();
+                    }));
+            bottom.addView(cardAction(Icons.Kind.TRASH, "Borrar", false, () -> {
                 List<Store.Clip> list = Store.clips(this);
                 list.removeIf(c -> c.text.equals(clip.text));
                 Store.saveClips(this, list);
+                if (clip.text.equals(clipActionText)) clipActionText = null;
                 render();
             }));
-            box.addView(item);
         }
-        scroll.addView(box);
-        shell.addView(scroll, lp(-1, 0));
-        ((LinearLayout.LayoutParams) scroll.getLayoutParams()).weight = 1;
-        return shell;
+        card.addView(bottom);
+
+        card.setOnClickListener(v -> {
+            buzz(v);
+            if (actions && !clipEditMode) { clipActionText = null; render(); return; }
+            if (clipEditMode) return; // en editar, tocar no pega por accidente
+            pasteClip(clip.text);
+        });
+        card.setOnLongClickListener(v -> {
+            buzz(v);
+            clipActionText = clip.text.equals(clipActionText) ? null : clip.text;
+            render();
+            return true;
+        });
+        return card;
     }
 
-    // ---------------- Traductor (tira fija en barra superior) ----------------
+    private FrameLayout cardAction(Icons.Kind kind, String desc, boolean active, Runnable action) {
+        FrameLayout f = new FrameLayout(this);
+        f.setBackground(theme.keyBg(active ? theme.chipActive : theme.chipFill,
+                theme.keyPressed, 999, this));
+        f.setContentDescription(desc);
+        f.setClickable(true);
+        f.setFocusable(true);
+        LinearLayout.LayoutParams p = new LinearLayout.LayoutParams(dp(40), dp(36));
+        p.setMargins(dp(4), 0, 0, 0);
+        f.setLayoutParams(p);
+        Icons.IconView icon = new Icons.IconView(this, kind,
+                active ? theme.primary : theme.iconTint);
+        icon.setColors(active ? theme.primary : theme.iconTint, theme.primary);
+        f.addView(icon, new FrameLayout.LayoutParams(dp(20), dp(20), Gravity.CENTER));
+        f.setOnClickListener(v -> { buzz(v); action.run(); });
+        return f;
+    }
+
+    private void pasteClip(String text) {
+        clipEditMode = false;
+        clipActionText = null;
+        if (translateMode) {
+            if (translateBuffer.length() > 0
+                    && translateBuffer.charAt(translateBuffer.length() - 1) != ' ')
+                translateBuffer.append(' ');
+            translateBuffer.append(text);
+            currentWord.setLength(0);
+        } else {
+            InputConnection ic = getCurrentInputConnection();
+            if (ic != null) ic.commitText(text, 1);
+        }
+        layout = Layout.LETTERS;
+        render();
+    }
+
+    // ---------------- Traductor estilo captura ----------------
+    private String translatePair() {
+        String pair = Store.prefs(this).getString("translate_pair", "es-en");
+        if (!Brain.isSupportedPair(pair)) {
+            String[] p = pair == null ? new String[]{"es", "en"} : pair.split("-");
+            pair = Brain.normalizePair(p.length > 0 ? p[0] : "es", p.length > 1 ? p[1] : "en");
+            Store.prefs(this).edit().putString("translate_pair", pair).apply();
+        }
+        return pair;
+    }
+
+    private void openTranslator() {
+        if (passwordField) { toast("Traductor desactivado en contraseñas"); return; }
+        translateMode = true;
+        layout = Layout.LETTERS;
+        emojiSearch = false;
+        langPicker = 0;
+        translateNotice = "";
+        translateBuffer.setLength(0);
+        currentWord.setLength(0);
+        render();
+    }
+
+    private void cancelTranslator() {
+        translateMode = false;
+        langPicker = 0;
+        translateNotice = "";
+        translateBuffer.setLength(0);
+        currentWord.setLength(0);
+        layout = Layout.LETTERS;
+        render();
+    }
+
+    /** Cabecera 176/681: ← Español ⇄ Inglés + campo píldora borde azul.
+     *  El selector de idioma ocupa el mismo hueco, sin mover la altura. */
+    private void buildTranslateHeader() {
+        headerBox.removeAllViews();
+        headerBox.setPadding(dp(8), dp(4), dp(8), dp(2));
+        String[] pair = translatePair().split("-");
+        if (langPicker != 0) {
+            TextView title = new TextView(this);
+            title.setText(langPicker == 1 ? "Idioma de origen" : "Idioma de destino");
+            title.setTextColor(theme.onSurface);
+            title.setTextSize(16);
+            title.setTypeface(Typeface.DEFAULT_BOLD);
+            title.setGravity(Gravity.CENTER);
+            headerBox.addView(title, new LinearLayout.LayoutParams(-1, 0, 0.8f));
+            LinearLayout rowLangs = new LinearLayout(this);
+            rowLangs.setOrientation(LinearLayout.HORIZONTAL);
+            rowLangs.setGravity(Gravity.CENTER);
+            for (int i = 0; i < Brain.LANG_CODES.length; i++) {
+                String code = Brain.LANG_CODES[i];
+                boolean current = code.equals(pair[langPicker - 1]);
+                Button b = key(Brain.LANG_NAMES[i], 1,
+                        current ? theme.chipActive : theme.keyFill,
+                        theme.keyPressed, theme.onSurface, 15, 999);
+                b.setContentDescription("Elegir " + Brain.LANG_NAMES[i]);
+                b.setOnClickListener(v -> { buzz(v); pickLanguage(code); });
+                rowLangs.addView(b);
+            }
+            headerBox.addView(rowLangs, new LinearLayout.LayoutParams(-1, 0, 1.2f));
+            Button cancel = key("Cancelar", 1, theme.keySpecial, theme.keySpecialPressed,
+                    theme.onSurface, 14, 999);
+            LinearLayout.LayoutParams cp = new LinearLayout.LayoutParams(dp(150), 0, 0.8f);
+            cp.gravity = Gravity.CENTER_HORIZONTAL;
+            cancel.setLayoutParams(cp);
+            cancel.setOnClickListener(v -> { buzz(v); langPicker = 0; render(); });
+            headerBox.addView(cancel);
+            translateInputView = null;
+            translateResultView = null;
+            return;
+        }
+        LinearLayout langRow = new LinearLayout(this);
+        langRow.setOrientation(LinearLayout.HORIZONTAL);
+        langRow.setGravity(Gravity.CENTER_VERTICAL);
+        langRow.addView(circleButton(Icons.Kind.BACK, "Cancelar traductor sin insertar",
+                false, theme.iconTint, this::cancelTranslator));
+        langRow.addView(langPill(pair[0], 1));
+        FrameLayout swap = new FrameLayout(this);
+        swap.setContentDescription("Intercambiar idiomas");
+        swap.setClickable(true);
+        swap.setFocusable(true);
+        swap.setLayoutParams(new LinearLayout.LayoutParams(dp(52), -1));
+        Icons.IconView swapIcon = new Icons.IconView(this, Icons.Kind.SWAP, theme.iconTint);
+        swapIcon.setColors(theme.iconTint, theme.primary);
+        swap.addView(swapIcon, new FrameLayout.LayoutParams(dp(28), dp(28), Gravity.CENTER));
+        swap.setOnClickListener(v -> { buzz(v); swapLanguages(); });
+        langRow.addView(swap);
+        langRow.addView(langPill(pair[1], 2));
+        headerBox.addView(langRow, new LinearLayout.LayoutParams(-1, 0, 0.92f));
+
+        // Campo píldora translúcida con borde azul: entrada + resultado vivo.
+        LinearLayout field = new LinearLayout(this);
+        field.setOrientation(LinearLayout.VERTICAL);
+        field.setGravity(Gravity.CENTER_VERTICAL);
+        android.graphics.drawable.GradientDrawable bg =
+                theme.rounded(theme.keyFill, 999, this);
+        bg.setStroke(dp(2), theme.enterFill);
+        field.setBackground(bg);
+        field.setPadding(dp(20), dp(4), dp(20), dp(4));
+        LinearLayout.LayoutParams fp = new LinearLayout.LayoutParams(-1, 0, 1.08f);
+        fp.setMargins(dp(2), dp(3), dp(2), dp(3));
+        field.setLayoutParams(fp);
+        translateInputView = new TextView(this);
+        translateInputView.setTextSize(19);
+        translateInputView.setMaxLines(1);
+        translateInputView.setEllipsize(android.text.TextUtils.TruncateAt.START);
+        field.addView(translateInputView, new LinearLayout.LayoutParams(-1, 0, 1f));
+        translateResultView = new TextView(this);
+        translateResultView.setTextSize(15);
+        translateResultView.setMaxLines(1);
+        translateResultView.setEllipsize(android.text.TextUtils.TruncateAt.END);
+        field.addView(translateResultView, new LinearLayout.LayoutParams(-1, 0, 0.8f));
+        headerBox.addView(field);
+        updateTranslateTexts();
+    }
+
+    private Button langPill(String code, int which) {
+        Button b = key(Brain.langName(code), 1, theme.keyFill, theme.keyPressed,
+                theme.onSurface, 19, 999);
+        b.setContentDescription((which == 1 ? "Idioma de origen: " : "Idioma de destino: ")
+                + Brain.langName(code) + ". Toca para cambiar");
+        b.setOnClickListener(v -> { buzz(v); langPicker = which; render(); });
+        return b;
+    }
+
+    private void pickLanguage(String code) {
+        String[] pair = translatePair().split("-");
+        String src = langPicker == 1 ? code : pair[0];
+        String dst = langPicker == 2 ? code : pair[1];
+        String normalized = Brain.normalizePair(src, dst);
+        langPicker = 0;
+        if (!normalized.equals(src + "-" + dst)) {
+            String[] n = normalized.split("-");
+            translateNotice = "Sin diccionario local " + Brain.langName(src) + " → "
+                    + Brain.langName(dst) + ": queda " + Brain.langName(n[0])
+                    + " → " + Brain.langName(n[1]);
+        } else {
+            translateNotice = "";
+        }
+        Store.prefs(this).edit().putString("translate_pair", normalized).apply();
+        render();
+    }
+
+    private void swapLanguages() {
+        String pair = translatePair();
+        String swapped = Brain.swapPair(pair);
+        if (swapped.equals(pair)) {
+            String[] p = pair.split("-");
+            translateNotice = "Sin diccionario inverso local: se mantiene "
+                    + Brain.langName(p[0]) + " → " + Brain.langName(p[1]);
+            buildToolbar();
+            return;
+        }
+        // El texto pasa a ser la traducción anterior, como Gboard.
+        String out = Brain.translate(translateBuffer.toString(), pair);
+        Store.prefs(this).edit().putString("translate_pair", swapped).apply();
+        translateBuffer.setLength(0);
+        translateBuffer.append(out);
+        currentWord.setLength(0);
+        translateNotice = "";
+        render();
+    }
+
+    /** Entrada con cursor y traducción en vivo, sin reconstruir la cabecera. */
+    private void updateTranslateTexts() {
+        if (translateInputView == null || translateResultView == null) return;
+        String in = translateBuffer.toString();
+        if (in.isEmpty()) {
+            translateInputView.setEllipsize(android.text.TextUtils.TruncateAt.END);
+            translateInputView.setText("│Escribe aquí lo que quieras traducir");
+            translateInputView.setTextColor(theme.onSurfaceVariant);
+        } else {
+            translateInputView.setEllipsize(android.text.TextUtils.TruncateAt.START);
+            translateInputView.setText(in + "│");
+            translateInputView.setTextColor(theme.onSurface);
+        }
+        if (!translateNotice.isEmpty() && in.isEmpty()) {
+            translateResultView.setText(translateNotice);
+            translateResultView.setTextColor(theme.tertiary);
+        } else if (in.trim().isEmpty()) {
+            translateResultView.setText("Diccionario local · ✓ inserta la traducción");
+            translateResultView.setTextColor(theme.onSurfaceVariant);
+        } else {
+            String out = Brain.translate(in, translatePair());
+            translateResultView.setText("→ " + out);
+            translateResultView.setTextColor(theme.secondary);
+        }
+    }
+
     private void replaceTranslateWord(String word) {
         int len = currentWord.length();
         if (len > 0 && translateBuffer.length() >= len)
@@ -1370,17 +1743,19 @@ public class KeyboardService extends InputMethodService {
         currentWord.setLength(0);
         previousWord = word;
         buildToolbar();
-        buildToolbar();
     }
 
     private void insertTranslation() {
-        String pair = Store.prefs(this).getString("translate_pair", "es-en");
-        String out = Brain.translate(translateBuffer.toString(), pair);
+        String out = Brain.translate(translateBuffer.toString(), translatePair());
+        if (out.trim().isEmpty()) return; // vacío + ✓ no inserta ni cierra
         InputConnection ic = getCurrentInputConnection();
-        if (ic != null && !out.isEmpty()) ic.commitText(out + " ", 1);
+        if (ic != null) ic.commitText(out, 1);
+        translateMode = false;
+        langPicker = 0;
+        translateNotice = "";
         translateBuffer.setLength(0);
         currentWord.setLength(0);
-        translateMode = false;
+        layout = Layout.LETTERS;
         render();
     }
 

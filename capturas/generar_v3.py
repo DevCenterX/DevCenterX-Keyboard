@@ -82,7 +82,25 @@ def icon(d,kind,cx,cy,s,color=WHITE,accent=BLUE):
         for i in range(8):
             a=i*math.pi/4; line(12+math.cos(a)*5.6,12+math.sin(a)*5.6,12+math.cos(a)*8.2,12+math.sin(a)*8.2)
     elif kind=="pin":
-        d.ellipse([X(11),Y(3.8),X(20.2),Y(13)],fill=color); line(12.4,11.6,4.4,19.6)
+        d.polygon([(X(9),Y(3.6)),(X(20.4),Y(3.6)),(X(20.4),Y(10)),(X(15.8),Y(13.4)),(X(15.8),Y(20.4)),(X(12.6),Y(20.4)),(X(12.6),Y(13.4)),(X(9),Y(10))],fill=color)
+    elif kind=="back":
+        line(19,12,5.4,12); line(11,5.4,4.6,12); line(11,18.6,4.6,12)
+    elif kind=="pencil":
+        pts=[(14.8,4.6),(19.4,9.2),(9.8,18.8),(4.6,19.4),(5.2,14.2)]
+        pp=[(X(x),Y(y)) for x,y in pts]; d.line(pp+[pp[0]],fill=color,width=wdt,joint="curve")
+        line(12.6,6.8,17.2,11.4); line(5.6,15.2,8.8,18.4)
+    elif kind=="toggle":
+        rect(2.8,7.4,21.2,16.6,4.6)
+        d.ellipse([X(16.6)-s*0.12,Y(12)-s*0.12,X(16.6)+s*0.12,Y(12)+s*0.12],fill=accent)
+    elif kind=="link":
+        line(10.4,13.6,13.6,10.4)
+        d.arc([X(3),Y(3),X(13),Y(13)],90,330,fill=color,width=wdt)
+        d.arc([X(11),Y(11),X(21),Y(21)],270,150,fill=color,width=wdt)
+    elif kind=="swap":
+        line(4.6,8.6,17.8,8.6); line(14.4,5.2,18.2,8.6); line(14.4,12,18.2,8.6)
+        line(19.4,15.4,6.2,15.4); line(9.6,12,5.8,15.4); line(9.6,18.8,5.8,15.4)
+    elif kind=="check":
+        line(4.8,12.6,9.8,17.4); line(9.8,17.4,19.2,6.6)
     elif kind=="trash":
         line(4.5,6.4,19.5,6.4); line(9.8,4.2,14.2,4.2); line(6.2,6.4,7.2,19.4); line(17.8,6.4,16.8,19.4); line(7.2,19.8,16.8,19.8)
 def toolbar(d,mode="idle"):
@@ -131,18 +149,86 @@ def panel(kind,title):
     icon(d,kind,58,192,48,GREEN); d.text((96,192),title,font=font(36,True),fill=WHITE,anchor="lm")
     key(d,[W-140,162,W-32,222],"ABC",30,CHIP,rad=30)
     return img,d
+def _wrap(d,text,f,maxw):
+    words=[]
+    for w in text.split():
+        while d.textlength(w,font=f)>maxw and len(w)>4:
+            cut=len(w)
+            while cut>4 and d.textlength(w[:cut],font=f)>maxw: cut-=1
+            words.append(w[:cut]); w=w[cut:]
+        words.append(w)
+    lines=[]; cur=""
+    for w in words:
+        t=(cur+" "+w).strip()
+        if d.textlength(t,font=f)<=maxw or not cur: cur=t
+        else: lines.append(cur); cur=w
+    if cur: lines.append(cur)
+    return lines
 def clipboard():
-    img,d=panel("clip","Portapapeles local")
-    items=[("Hola, ¿cómo estás?","ahora",True),("DevCenterX · herramientas gratis","hace 12 min",False),("https://devcenterx.vercel.app","hace 2 h",False)]
-    y=244
-    for txt,when,pinned in items:
-        rr(d,[28,y,W-28,y+104],24,CHIP)
-        d.text((56,y+38),txt,font=font(32),fill=WHITE,anchor="lm")
-        d.text((56,y+76),when,font=font(24),fill=MUTED,anchor="lm")
-        rr(d,[W-300,y+22,W-140,y+82],30,(29,122,61,170) if pinned else CHIP)
-        icon(d,"pin",W-262,y+52,34,GREEN if pinned else WHITE)
-        d.text((W-232,y+52),"Fijado" if pinned else "Fijar",font=font(27),fill=WHITE,anchor="lm")
-        icon(d,"trash",W-82,y+52,40); y+=124
+    # Estilo captura Justin: cabecera con círculos translúcidos, título
+    # grande, tarjetas verde-grisáceas muy redondeadas en 2 columnas.
+    # Datos de ejemplo genéricos.
+    img=bg(); d=ImageDraw.Draw(img,"RGBA")
+    d.ellipse([14,14,118,118],fill=KEY); icon(d,"back",66,66,56)
+    d.text((146,66),"Portapapeles",font=font(54),fill=WHITE,anchor="lm")
+    d.ellipse([684,14,788,118],fill=KEY); icon(d,"toggle",736,66,56,WHITE,GREEN)
+    d.ellipse([808,14,912,118],fill=KEY); icon(d,"pencil",860,66,54)
+    cards=[("Hola, ¿cómo estás? Nos vemos mañana en la oficina.","ahora",True,False),
+           ("https://ejemplo.com/devcenterx","hace 12 min",False,True),
+           ("Recuerda comprar café y pan para toda la semana","hace 2 h",False,False),
+           ("Herramientas gratis para todos, sin cuenta","hace 1 d",False,False)]
+    cw,ch=438,332
+    for i,(txt,when,pinned,isurl) in enumerate(cards):
+        col,row=i%2,i//2; x=14+col*(cw+12); y=142+row*(ch+14)
+        rr(d,[x,y,x+cw,y+ch],44,(95,127,99,150))
+        ty=y+34
+        if isurl:
+            icon(d,"link",x+44,ty+16,40); ty+=58
+        if pinned:
+            icon(d,"pin",x+cw-42,y+46,38,GREEN)
+        f=font(40)
+        for line in _wrap(d,txt,f,cw-64)[:5]:
+            d.text((x+32,ty),line,font=f,fill=WHITE); ty+=52
+        d.text((x+32,y+ch-42),when,font=font(26),fill=MUTED)
+    return img.convert("RGB")
+def translator():
+    # Estilo captura: píldoras idioma + campo borde azul + toolbar con
+    # traductor en píldora azul + teclado comprimido, enter azul con check.
+    # Pesos app: cabecera 176, toolbar 92, teclas 413 (total 681).
+    img=bg(); d=ImageDraw.Draw(img,"RGBA")
+    d.ellipse([14,10,102,98],fill=KEY); icon(d,"back",58,54,48)
+    rr(d,[196,12,438,96],42,KEY); d.text((317,54),"Español",font=font(42),fill=WHITE,anchor="mm")
+    icon(d,"swap",463,54,46)
+    rr(d,[488,12,730,96],42,KEY); d.text((609,54),"Inglés",font=font(42),fill=WHITE,anchor="mm")
+    rr(d,[14,104,912,174],35,(95,127,99,140))
+    d.rounded_rectangle([14,104,912,174],35,outline=BLUE,width=4)
+    d.text((44,126),"hola, gracias",font=font(36),fill=WHITE,anchor="lm")
+    d.line([(306,112),(306,140)],fill=(255,150,140,255),width=4)
+    d.text((44,156),"hello, thank you",font=font(27),fill=(170,205,255,255),anchor="lm")
+    cy=222
+    icon(d,"grid",66,cy,50)
+    icon(d,"clip",278,cy,50)
+    rr(d,[392,cy-34,534,cy+34],34,BLUE); icon(d,"translate",463,cy,50,WHITE,WHITE)
+    icon(d,"cursor",648,cy,50)
+    d.ellipse([818,cy-40,898,cy+40],fill=KEY); icon(d,"mic",858,cy,48)
+    rows=["1234567890","qwertyuiop","asdfghjklñ"]
+    y=268
+    for row in rows:
+        for i,ch in enumerate(row):
+            x=12+i*91.5; key(d,[x,y,x+79,y+70],ch,42,rad=16)
+        y+=82.6
+    rr(d,[12,y,135,y+70],16,SPECIAL); icon(d,"shift",73,y+35,48)
+    for i,ch in enumerate("zxcvbnm"):
+        x=148+i*91.5; key(d,[x,y,x+79,y+70],ch,42,rad=16)
+    rr(d,[789,y,914,y+70],16,SPECIAL); icon(d,"delete",851,y+35,48)
+    y+=82.6
+    boxes=[(12,135),(148,228),(240,320),(331,685),(697,777),(789,914)]
+    key(d,[boxes[0][0],y,boxes[0][1],y+70],"?123",32,SPECIAL,rad=35)
+    key(d,[boxes[1][0],y,boxes[1][1],y+70],",",42,SPECIAL,rad=16)
+    rr(d,[boxes[2][0],y,boxes[2][1],y+70],16,SPECIAL); icon(d,"emoji",280,y+35,48)
+    key(d,[boxes[3][0],y,boxes[3][1],y+70],"Español",32,KEY,MUTED,rad=16)
+    key(d,[boxes[4][0],y,boxes[4][1],y+70],".",42,SPECIAL,rad=16)
+    rr(d,[boxes[5][0],y,boxes[5][1],y+70],35,BLUE); icon(d,"check",851,y+35,50)
     return img.convert("RGB")
 def menu():
     img,d=panel("grid","Menú DevCenterX")
@@ -229,7 +315,7 @@ if __name__=="__main__":
     logo().save(f"{OUT}/logo.png")
     keyboard("idle").save(f"{OUT}/teclado-exacto.png")
     keyboard("typing").save(f"{OUT}/teclado-escribiendo.png")
-    keyboard("translate").save(f"{OUT}/teclado-traductor.png")
+    translator().save(f"{OUT}/teclado-traductor.png")
     clipboard().save(f"{OUT}/teclado-portapapeles.png")
     menu().save(f"{OUT}/teclado-menu.png")
     emojis().save(f"{OUT}/teclado-emojis.png")

@@ -17,7 +17,8 @@ final class Icons {
         GRID, CLIPBOARD, TRANSLATE, CURSOR, MIC, SHIFT, CAPS, DELETE, EMOJI,
         ENTER, PIN, TRASH, CLOSE, CHECK, SETTINGS, HIDE, GLOBE, LOCK, COPY,
         CUT, PASTE, SELECT_ALL, ARROW_LEFT, ARROW_RIGHT, ARROW_UP, ARROW_DOWN,
-        KEYBOARD, SHIELD, SPARKLE, LOGO, RETURN, SEARCH, HAND, SOUND
+        KEYBOARD, SHIELD, SPARKLE, LOGO, RETURN, SEARCH, HAND, SOUND,
+        BACK, PENCIL, LINK, SWAP, TOGGLE_ON, TOGGLE_OFF
     }
 
     static final class IconView extends View {
@@ -202,14 +203,17 @@ final class Icons {
                     sw.cubicTo(18.6f, 10.8f, 18.6f, 13.2f, 16.8f, 14.8f);
                     cv.drawPath(sw, stroke);
                     break;
-                case PIN:
-                    // Chincheta: cabeza redonda + aguja diagonal.
+                case PIN: {
+                    // Chincheta clásica rellena, legible en pequeño.
+                    Path pin = new Path();
+                    pin.moveTo(9, 3.6f); pin.lineTo(20.4f, 3.6f); pin.lineTo(20.4f, 10);
+                    pin.lineTo(15.8f, 13.4f); pin.lineTo(15.8f, 20.4f);
+                    pin.lineTo(12.6f, 20.4f); pin.lineTo(12.6f, 13.4f);
+                    pin.lineTo(9, 10); pin.close();
                     fill.setColor(color);
-                    cv.drawCircle(15.6f, 8.4f, 4.6f, fill);
-                    stroke.setStrokeWidth(2.4f);
-                    line(cv, 12.4f, 11.6f, 4.4f, 19.6f);
-                    line(cv, 9.6f, 14.4f, 13.8f, 10.2f);
+                    cv.drawPath(pin, fill);
                     break;
+                }
                 case TRASH:
                     line(cv, 4.5f, 6.4f, 19.5f, 6.4f);
                     line(cv, 9.4f, 6.4f, 9.8f, 4.2f);
@@ -301,12 +305,12 @@ final class Icons {
                     line(cv, 8, 12.6f, 16, 12.6f);
                     line(cv, 8, 16.2f, 13, 16.2f);
                     break;
-                case ARROW_LEFT: case ARROW_RIGHT: case ARROW_UP: case ARROW_DOWN: {
+                case BACK: case ARROW_LEFT: case ARROW_RIGHT: case ARROW_UP: case ARROW_DOWN: {
                     cv.save();
                     cv.translate(12, 12);
                     float rot = kind == Kind.ARROW_RIGHT ? 0
                             : kind == Kind.ARROW_DOWN ? 90
-                            : kind == Kind.ARROW_LEFT ? 180 : 270;
+                            : kind == Kind.ARROW_UP ? 270 : 180;
                     cv.rotate(rot);
                     line(cv, -7.4f, 0, 6.6f, 0);
                     Path ah2 = new Path();
@@ -345,6 +349,56 @@ final class Icons {
                     cv.drawPath(sp, stroke);
                     fill.setColor(accent);
                     cv.drawCircle(18.6f, 17.6f, 1.5f, fill);
+                    break;
+                }
+                case PENCIL: {
+                    // Lápiz diagonal como captura: cuerpo, punta y borrador.
+                    Path body = new Path();
+                    body.moveTo(14.8f, 4.6f); body.lineTo(19.4f, 9.2f);
+                    body.lineTo(9.8f, 18.8f); body.lineTo(4.6f, 19.4f);
+                    body.lineTo(5.2f, 14.2f); body.close();
+                    cv.drawPath(body, stroke);
+                    line(cv, 12.6f, 6.8f, 17.2f, 11.4f);
+                    line(cv, 5.6f, 15.2f, 8.8f, 18.4f);
+                    break;
+                }
+                case LINK: {
+                    // Eslabones de enlace (tarjetas URL del portapapeles).
+                    Path a1 = new Path();
+                    a1.moveTo(10.4f, 13.6f); a1.lineTo(13.6f, 10.4f);
+                    cv.drawPath(a1, stroke);
+                    Path left = new Path();
+                    left.moveTo(11.8f, 8.2f); left.lineTo(9.4f, 5.8f);
+                    left.cubicTo(7.6f, 4f, 4.6f, 4.6f, 3.4f, 6.6f);
+                    left.cubicTo(2.2f, 8.6f, 2.8f, 11.4f, 4.8f, 12.4f);
+                    left.lineTo(7.2f, 13.6f);
+                    cv.drawPath(left, stroke);
+                    Path right = new Path();
+                    right.moveTo(12.2f, 15.8f); right.lineTo(14.6f, 18.2f);
+                    right.cubicTo(16.4f, 20f, 19.4f, 19.4f, 20.6f, 17.4f);
+                    right.cubicTo(21.8f, 15.4f, 21.2f, 12.6f, 19.2f, 11.6f);
+                    right.lineTo(16.8f, 10.4f);
+                    cv.drawPath(right, stroke);
+                    break;
+                }
+                case SWAP: {
+                    // Intercambio ⇄ entre píldoras de idioma.
+                    line(cv, 4.6f, 8.6f, 17.8f, 8.6f);
+                    Path h1 = new Path();
+                    h1.moveTo(14.4f, 5.2f); h1.lineTo(18.2f, 8.6f); h1.lineTo(14.4f, 12f);
+                    cv.drawPath(h1, stroke);
+                    line(cv, 19.4f, 15.4f, 6.2f, 15.4f);
+                    Path h2 = new Path();
+                    h2.moveTo(9.6f, 12f); h2.lineTo(5.8f, 15.4f); h2.lineTo(9.6f, 18.8f);
+                    cv.drawPath(h2, stroke);
+                    break;
+                }
+                case TOGGLE_ON: case TOGGLE_OFF: {
+                    // Interruptor del historial: pista píldora + perilla.
+                    boolean on = kind == Kind.TOGGLE_ON;
+                    rrect(cv, 2.8f, 7.4f, 21.2f, 16.6f, 4.6f, false);
+                    fill.setColor(on ? accent : color);
+                    cv.drawCircle(on ? 16.6f : 7.4f, 12f, 2.9f, fill);
                     break;
                 }
                 case LOGO: {

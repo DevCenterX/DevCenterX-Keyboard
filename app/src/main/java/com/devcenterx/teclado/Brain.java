@@ -217,15 +217,61 @@ final class Brain {
         for (String[] p : fr) ES_FR.put(p[0], p[1]);
     }
 
+    // Idiomas del selector local y pares con diccionario real.
+    static final String[] LANG_CODES = {"es", "en", "pt", "fr"};
+    static final String[] LANG_NAMES = {"Español", "Inglés", "Portugués", "Francés"};
+
+    static String langName(String code) {
+        for (int i = 0; i < LANG_CODES.length; i++)
+            if (LANG_CODES[i].equals(code)) return LANG_NAMES[i];
+        return "Español";
+    }
+
+    /** Pares reales del diccionario local: ES→EN/PT/FR y EN→ES. Nada más. */
+    static boolean isSupportedPair(String src, String dst) {
+        if (src == null || dst == null) return false;
+        return ("es".equals(src) && ("en".equals(dst) || "pt".equals(dst) || "fr".equals(dst)))
+                || ("en".equals(src) && "es".equals(dst));
+    }
+
+    static boolean isSupportedPair(String pair) {
+        if (pair == null) return false;
+        String[] p = pair.split("-");
+        return p.length == 2 && isSupportedPair(p[0], p[1]);
+    }
+
+    /**
+     * Ajusta un par pedido a uno con diccionario local, sin fingir:
+     * origen ES/EN conserva origen y corrige destino; origen PT/FR (sin
+     * diccionario saliente) se convierte en ES→PT/FR, que sí existe.
+     */
+    static String normalizePair(String src, String dst) {
+        if (isSupportedPair(src, dst)) return src + "-" + dst;
+        if ("es".equals(src)) return "es-en";
+        if ("en".equals(src)) return "en-es";
+        if ("pt".equals(src) || "fr".equals(src)) return "es-" + src;
+        if ("pt".equals(dst) || "fr".equals(dst) || "en".equals(dst)) return "es-" + dst;
+        return "es-en";
+    }
+
+    /** Intercambia si el inverso existe; si no, devuelve el mismo par. */
+    static String swapPair(String pair) {
+        String[] p = normalizePair(pair == null ? "es" : pair.split("-")[0],
+                pair != null && pair.contains("-") ? pair.split("-")[1] : "en").split("-");
+        return isSupportedPair(p[1], p[0]) ? p[1] + "-" + p[0] : p[0] + "-" + p[1];
+    }
+
     /**
      * Traduce frase completa si está en el diccionario; si no, palabra por palabra
      * y deja sin cambio lo desconocido. Honesto: es diccionario local, no nube.
+     * Par sin diccionario devuelve vacío, nunca finge otra traducción.
      */
     static String translate(String text, String pair) {
         if (text == null || text.trim().isEmpty()) return "";
+        if (!isSupportedPair(pair)) return "";
         Map<String, String> dict;
         boolean reverse = false;
-        switch (pair == null ? "es-en" : pair) {
+        switch (pair) {
             case "en-es": dict = ES_EN; reverse = true; break;
             case "es-pt": dict = ES_PT; break;
             case "es-fr": dict = ES_FR; break;
