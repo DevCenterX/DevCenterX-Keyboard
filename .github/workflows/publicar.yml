@@ -24,10 +24,11 @@ jobs:
           echo "SDK en $SDK"
           yes | "$SDK/cmdline-tools/latest/bin/sdkmanager" --licenses >/dev/null || true
           "$SDK/cmdline-tools/latest/bin/sdkmanager" "platforms;android-36" "build-tools;35.0.0"
-      - name: Generar capturas
+      - name: Generar capturas v3.2
         run: |
           python3 -m pip install --quiet pillow
-          python3 capturas/generar.py
+          sudo apt-get update -qq && sudo apt-get install -y -qq fonts-noto-core fonts-noto-color-emoji fonts-dejavu-core >/dev/null
+          python3 capturas/generar_v3.py
           ls -lh capturas/
       - name: Compilar APK
         run: bash build-manual.sh
@@ -44,17 +45,17 @@ jobs:
           if git diff --cached --quiet; then
             echo "Capturas sin cambios"
           else
-            git commit -m "Añadir capturas del teclado [skip ci]"
+            git commit -m "Añadir capturas v3.2 del teclado [skip ci]"
             git push
           fi
       - name: Publicar release con el APK
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          if gh release view v1.0.0 >/dev/null 2>&1; then
-            gh release upload v1.0.0 DevCenterX-Teclado.apk --clobber
+          if gh release view v3.2.0 >/dev/null 2>&1; then
+            gh release upload v3.2.0 DevCenterX-Teclado.apk --clobber
           else
-            gh release create v1.0.0 DevCenterX-Teclado.apk \
-              --title "Teclado DevCenterX 1.0.0" \
-              --notes "Teclado Android en español, gratis y sin internet: sugerencias locales, portapapeles, traductor local, dictado por voz y emojis. Instala el APK, activa el teclado y elígelo en Ajustes."
+            gh release create v3.2.0 DevCenterX-Teclado.apk \
+              --title "Teclado DevCenterX 3.2.0 Matrix exacto" \
+              --notes "v3.2.0 exacta a la captura Matrix, también en tamaños (926x681 medidos): altura fija y nada se mueve al presionar ni cuando aparecen sugerencias o paneles. Funciones tipo Gboard locales: sugerencias y autocorrección que aprenden en el teléfono, deslizar para escribir, borrar palabra deslizando, cursor deslizando en el espacio, acentos con toque largo, portapapeles estilo Gboard con tarjetas, fijar y modo editar, traductor estilo Gboard con píldoras de idioma y confirmación con check, ES-EN/PT/FR local, dictado por voz es-MX, emojis con buscador, editar texto, una mano y ajustes. Iconos vectoriales propios, logo detallado y pantalla de configuración por secciones. Sin permiso de internet, sin cuenta ni anuncios. Instala el APK, activa el teclado y elígelo en Ajustes. Si Android no deja actualizar sobre una instalación anterior, desinstala la anterior e instala esta."
           fi
