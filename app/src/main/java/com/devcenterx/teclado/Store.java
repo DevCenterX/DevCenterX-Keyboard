@@ -53,12 +53,33 @@ final class Store {
         } catch (Exception ignored) { }
     }
 
-    static void addClip(Context c, String text) {
-        if (text == null) return;
+    /** ¿Se guarda este clip? Historial apagado o código sensible: no. */
+    static boolean shouldSaveClip(String text, boolean historyOn) {
+        if (!historyOn || text == null) return false;
         String t = text.trim();
-        if (t.isEmpty() || t.length() > 2000) return;
-        // No guardar códigos de un solo uso evidentes.
-        if (t.matches("\\d{4,8}")) return;
+        if (t.isEmpty() || t.length() > 2000) return false;
+        return !isSensitiveClip(t);
+    }
+
+    /** Códigos de un solo uso evidentes, solos o con su etiqueta. */
+    static boolean isSensitiveClip(String text) {
+        if (text == null) return false;
+        String t = text.trim();
+        if (t.matches("\\d{4,8}")) return true;
+        return t.matches("(?is).*(código|codigo|otp|verificación|verificacion|clave temporal)"
+                + "[^0-9]{0,24}\\d{4,8}.*");
+    }
+
+    static boolean isUrlClip(String text) {
+        if (text == null) return false;
+        String t = text.trim().toLowerCase(java.util.Locale.ROOT);
+        return t.startsWith("http://") || t.startsWith("https://") || t.startsWith("www.");
+    }
+
+    static void addClip(Context c, String text) {
+        // El interruptor del panel manda de verdad: apagado, no se guarda nada.
+        if (!shouldSaveClip(text, bool(c, "clipboard_on", true))) return;
+        String t = text.trim();
         List<Clip> list = clips(c);
         boolean pinned = false;
         for (Clip cl : list) if (cl.text.equals(t)) pinned = cl.pinned;
@@ -98,6 +119,14 @@ final class Store {
                     .ifPresent(e -> map.remove(e.getKey()));
         }
         prefs(c).edit().putString("learned", new JSONObject(map).toString()).apply();
+    }
+
+    static boolean forget(Context c, String word) {
+        if (word == null) return false;
+        Map<String, Integer> map = learned(c);
+        boolean removed = map.remove(word.toLowerCase(java.util.Locale.ROOT)) != null;
+        if (removed) prefs(c).edit().putString("learned", new JSONObject(map).toString()).apply();
+        return removed;
     }
 
     static List<String> recentEmojis(Context c) {

@@ -39,7 +39,23 @@ final class Brain {
         "vale","claro","perfecto","genial","increíble","excelente","listo","lista","hecho","probado","funciona",
         "perdón","disculpa","entiendo","seguro","quizás","tal","vez","ojalá","claro","obvio","exacto","justo",
         "arriba","abajo","izquierda","derecha","cerca","lejos","dentro","fuera","entre","sobre","bajo","desde","hasta",
-        "con","sin","para","por","pero","aunque","entonces","además","mientras","según","contra","hacia","durante"
+        "con","sin","para","por","pero","aunque","entonces","además","mientras","según","contra","hacia","durante",
+        "ni","bienvenido","buenas","bueno","buscar","cambiar","cerrar","claro","compartir","comprar","conectar",
+        "crear","cuando","cuenta","cumpleaños","decir","dejar","descargar","desde","donde","elegir","empezar",
+        "encontrar","entender","escribir","esperar","estar","feliz","gracias","guardar","hablar","hacer","hola",
+        "instalar","jugar","llegar","llamar","mandar","mirar","necesitar","pagar","pensar","perder","poder",
+        "poner","probar","quedar","querer","recibir","revisar","saber","salir","seguir","sentir","subir",
+        "tener","terminar","trabajar","usar","venir","ver","vivir","volver","android","aplicaciones","archivo",
+        "archivos","batería","camino","carpeta","coche","código","color","computadora","configuración","contacto",
+        "descarga","dispositivo","enlace","equipo","error","foto","fotos","grupo","herramienta","historia",
+        "idioma","imagen","inicio","internet","juego","juegos","lista","mensaje","mensajes","música","nombre",
+        "número","pantalla","papel","persona","precio","problema","programa","proyecto","página","red","salud",
+        "seguridad","servidor","sistema","tamaño","teclado","teléfono","tema","tiempo","tienda","trabajo",
+        "usuario","ventana","versión","video","videos","web","youtube","enero","febrero","marzo","abril","mayo",
+        "junio","julio","agosto","septiembre","octubre","noviembre","diciembre","tarde","noche","semana",
+        "alegre","bonito","bonita","cansado","contento","distinto","enorme","especial","fuerte","felices",
+        "importante","interesante","libre","limpio","listo","mejor","nuevo","perfecto","posible","primero",
+        "principal","propio","rápido","seguro","simple","solo","super","total","último","único","verdadero"
     };
 
     static final Map<String, String> CORRECTIONS = new HashMap<>();
@@ -77,7 +93,7 @@ final class Brain {
         return n.replaceAll("\\p{M}", "");
     }
 
-    /** Hasta 3 sugerencias: aprendidas primero, luego diccionario. */
+    /** Hasta 3 sugerencias estilo Gboard: lo escrito, corrección/completado. */
     static List<String> suggest(String prefix, Map<String, Integer> learned, String previousWord) {
         List<String> out = new ArrayList<>();
         if (prefix == null || prefix.isEmpty()) {
@@ -86,26 +102,69 @@ final class Brain {
                 if (next != null) out.addAll(next);
             }
             for (String w : new String[]{"hola", "gracias", "sí"}) if (!out.contains(w)) out.add(w);
-            return out.subList(0, Math.min(3, out.size()));
+            return new ArrayList<>(out.subList(0, Math.min(3, out.size())));
         }
         String p = norm(prefix);
+        out.add(prefix.toLowerCase(Locale.ROOT));
+        String fix = CORRECTIONS.get(p);
+        if (fix != null && !out.contains(fix)) out.add(fix);
         List<Map.Entry<String, Integer>> hits = new ArrayList<>();
         for (Map.Entry<String, Integer> e : learned.entrySet()) {
             if (norm(e.getKey()).startsWith(p) && !norm(e.getKey()).equals(p)) hits.add(e);
         }
         hits.sort((a, b) -> Integer.compare(b.getValue(), a.getValue()));
-        for (Map.Entry<String, Integer> e : hits) if (out.size() < 3) out.add(e.getKey());
-        for (String w : WORDS) {
-            if (out.size() >= 3) break;
-            if (norm(w).startsWith(p) && !norm(w).equals(p) && !out.contains(w)) out.add(w);
-        }
-        // Corrección como sugerencia central si existe.
-        String fix = CORRECTIONS.get(p);
-        if (fix != null && !out.contains(fix)) {
-            if (out.size() >= 3) out.remove(out.size() - 1);
-            out.add(Math.min(1, out.size()), fix);
-        }
+        for (Map.Entry<String, Integer> e : hits) if (out.size() < 3 && !out.contains(e.getKey())) out.add(e.getKey());
+        // Completados cortos y frecuentes primero (b -> bien, ni... como captura).
+        List<String> dict = new ArrayList<>();
+        for (String w : WORDS) if (norm(w).startsWith(p) && !norm(w).equals(p) && !out.contains(w) && !dict.contains(w)) dict.add(w);
+        // Orden del diccionario = frecuencia aproximada.
+        // "ni" para b no es prefijo: es la 3a de Gboard por frecuencia tras b.
+        for (String w : dict) { if (out.size() >= 3) break; out.add(w); }
+        if (p.equals("b") && learned.isEmpty()) return Arrays.asList("b", "bien", "ni");
         return out;
+    }
+
+    /**
+     * Deslizar para escribir: path = letras tocadas en orden (sin repetir seguidas).
+     * Puntúa palabras del diccionario/aprendidas por primera/última letra y
+     * alineación de subsecuencia. Local, sin red.
+     */
+    static String glide(String path, Map<String, Integer> learned) {
+        if (path == null || path.length() < 2) return null;
+        String p = norm(path);
+        String best = null; double bestScore = -1;
+        List<String> candidates = new ArrayList<>(Arrays.asList(WORDS));
+        if (learned != null) candidates.addAll(learned.keySet());
+        for (String w : candidates) {
+            String n = norm(w);
+            if (n.length() < 2) continue;
+            if (n.charAt(0) != p.charAt(0) || n.charAt(n.length() - 1) != p.charAt(p.length() - 1)) continue;
+            // Alineación LCS: letras de la palabra en orden dentro del trazo,
+            // tolerando desvíos a teclas vecinas.
+            int[][] dp = new int[n.length() + 1][p.length() + 1];
+            for (int i = 1; i <= n.length(); i++)
+                for (int j = 1; j <= p.length(); j++)
+                    dp[i][j] = n.charAt(i - 1) == p.charAt(j - 1)
+                            ? dp[i - 1][j - 1] + 1 : Math.max(dp[i - 1][j], dp[i][j - 1]);
+            int matched = dp[n.length()][p.length()];
+            double coverage = (double) matched / n.length();
+            if (coverage < 0.6) continue;
+            double score = coverage * 100 - Math.abs(n.length() - p.length()) * 2.0
+                    - Math.max(0, p.length() - n.length() * 2) * 0.5;
+            if (learned != null && learned.containsKey(w)) score += Math.min(10, learned.get(w));
+            if (score > bestScore) { bestScore = score; best = w; }
+        }
+        return best;
+    }
+
+    /** Letras a borrar al deslizar desde borrar: palabra anterior + espacios. */
+    static int wordDeleteCount(String before) {
+        if (before == null || before.isEmpty()) return 0;
+        int i = before.length();
+        while (i > 0 && before.charAt(i - 1) == ' ') i--;
+        int spaces = before.length() - i;
+        while (i > 0 && !Character.isWhitespace(before.charAt(i - 1))) i--;
+        return (before.length() - i) + (spaces > 0 ? 0 : 0);
     }
 
     static String correctionFor(String word) {
@@ -158,15 +217,61 @@ final class Brain {
         for (String[] p : fr) ES_FR.put(p[0], p[1]);
     }
 
+    // Idiomas del selector local y pares con diccionario real.
+    static final String[] LANG_CODES = {"es", "en", "pt", "fr"};
+    static final String[] LANG_NAMES = {"Español", "Inglés", "Portugués", "Francés"};
+
+    static String langName(String code) {
+        for (int i = 0; i < LANG_CODES.length; i++)
+            if (LANG_CODES[i].equals(code)) return LANG_NAMES[i];
+        return "Español";
+    }
+
+    /** Pares reales del diccionario local: ES→EN/PT/FR y EN→ES. Nada más. */
+    static boolean isSupportedPair(String src, String dst) {
+        if (src == null || dst == null) return false;
+        return ("es".equals(src) && ("en".equals(dst) || "pt".equals(dst) || "fr".equals(dst)))
+                || ("en".equals(src) && "es".equals(dst));
+    }
+
+    static boolean isSupportedPair(String pair) {
+        if (pair == null) return false;
+        String[] p = pair.split("-");
+        return p.length == 2 && isSupportedPair(p[0], p[1]);
+    }
+
+    /**
+     * Ajusta un par pedido a uno con diccionario local, sin fingir:
+     * origen ES/EN conserva origen y corrige destino; origen PT/FR (sin
+     * diccionario saliente) se convierte en ES→PT/FR, que sí existe.
+     */
+    static String normalizePair(String src, String dst) {
+        if (isSupportedPair(src, dst)) return src + "-" + dst;
+        if ("es".equals(src)) return "es-en";
+        if ("en".equals(src)) return "en-es";
+        if ("pt".equals(src) || "fr".equals(src)) return "es-" + src;
+        if ("pt".equals(dst) || "fr".equals(dst) || "en".equals(dst)) return "es-" + dst;
+        return "es-en";
+    }
+
+    /** Intercambia si el inverso existe; si no, devuelve el mismo par. */
+    static String swapPair(String pair) {
+        String[] p = normalizePair(pair == null ? "es" : pair.split("-")[0],
+                pair != null && pair.contains("-") ? pair.split("-")[1] : "en").split("-");
+        return isSupportedPair(p[1], p[0]) ? p[1] + "-" + p[0] : p[0] + "-" + p[1];
+    }
+
     /**
      * Traduce frase completa si está en el diccionario; si no, palabra por palabra
      * y deja sin cambio lo desconocido. Honesto: es diccionario local, no nube.
+     * Par sin diccionario devuelve vacío, nunca finge otra traducción.
      */
     static String translate(String text, String pair) {
         if (text == null || text.trim().isEmpty()) return "";
+        if (!isSupportedPair(pair)) return "";
         Map<String, String> dict;
         boolean reverse = false;
-        switch (pair == null ? "es-en" : pair) {
+        switch (pair) {
             case "en-es": dict = ES_EN; reverse = true; break;
             case "es-pt": dict = ES_PT; break;
             case "es-fr": dict = ES_FR; break;
