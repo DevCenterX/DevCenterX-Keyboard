@@ -18,7 +18,7 @@ sed 's/<manifest /<manifest package="com.devcenterx.teclado" /' \
 "$BT/aapt2" link -o "$OUT/unsigned.apk" -I "$SDK/platforms/android-36/android.jar" \
   --manifest "$OUT/AndroidManifest.xml" \
   --java "$OUT" --min-sdk-version 26 --target-sdk-version 35 \
-  --version-code 10000 --version-name 1.0.0 "$OUT/res.zip"
+  --version-code 20000 --version-name 2.0.0 "$OUT/res.zip"
 find "$ROOT/app/src/main/java" -name '*.java' > "$OUT/sources.txt"
 "$JAVAC" -encoding UTF-8 -source 17 -target 17 \
   -cp "$SDK/platforms/android-36/android.jar" -d "$OUT/classes" @"$OUT/sources.txt"

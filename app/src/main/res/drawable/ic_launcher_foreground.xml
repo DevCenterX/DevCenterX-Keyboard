@@ -1,8 +1,20 @@
 <?xml version="1.0" encoding="utf-8"?>
-<vector xmlns:android="http://schemas.android.com/apk/res/android" android:width="108dp" android:height="108dp" android:viewportWidth="108" android:viewportHeight="108">
-    <path android:fillColor="#111823" android:pathData="M14,30h80a10,10 0,0 1,10 10v28a10,10 0,0 1,-10 10H14a10,10 0,0 1,-10 -10V40a10,10 0,0 1,10 -10z"/>
-    <path android:fillColor="#ff6257" android:pathData="M18,40h14a4,4 0,0 1,4 4v6a4,4 0,0 1,-4 4H18a4,4 0,0 1,-4 -4v-6a4,4 0,0 1,4 -4z"/>
-    <path android:fillColor="#6db8ff" android:pathData="M40,40h14a4,4 0,0 1,4 4v6a4,4 0,0 1,-4 4H40a4,4 0,0 1,-4 -4v-6a4,4 0,0 1,4 -4z"/>
-    <path android:fillColor="#c99578" android:pathData="M62,40h14a4,4 0,0 1,4 4v6a4,4 0,0 1,-4 4H62a4,4 0,0 1,-4 -4v-6a4,4 0,0 1,4 -4z"/>
-    <path android:fillColor="#e9eef5" android:pathData="M30,62h48a5,5 0,0 1,5 5v2a5,5 0,0 1,-5 5H30a5,5 0,0 1,-5 -5v-2a5,5 0,0 1,5 -5z"/>
+<!-- Logo v2: X DevCenterX verde sobre teclado Matrix, enter azul. Legible en chico. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp" android:height="108dp"
+    android:viewportWidth="108" android:viewportHeight="108">
+    <!-- Lluvia binaria sutil -->
+    <!-- Cuerpo del teclado translúcido -->
+    <path android:fillColor="#cc0a3d1a" android:pathData="M16,28h76a12,12 0,0 1,12 12v28a12,12 0,0 1,-12 12H16a12,12 0,0 1,-12 -12V40a12,12 0,0 1,12 -12z"/>
+    <path android:strokeColor="#2ee66b" android:strokeWidth="2.4" android:fillColor="#00000000"
+        android:pathData="M16,28h76a12,12 0,0 1,12 12v28a12,12 0,0 1,-12 12H16a12,12 0,0 1,-12 -12V40a12,12 0,0 1,12 -12z"/>
+    <!-- Teclas laterales -->
+    <path android:fillColor="#8c5f7f63" android:pathData="M13,38h11a4,4 0,0 1,4 4v5a4,4 0,0 1,-4 4H13a4,4 0,0 1,-4 -4v-5a4,4 0,0 1,4 -4zM84,38h11a4,4 0,0 1,4 4v5a4,4 0,0 1,-4 4H84a4,4 0,0 1,-4 -4v-5a4,4 0,0 1,4 -4zM13,56h11a4,4 0,0 1,4 4v5a4,4 0,0 1,-4 4H13a4,4 0,0 1,-4 -4v-5a4,4 0,0 1,4 -4zM84,56h11a4,4 0,0 1,4 4v5a4,4 0,0 1,-4 4H84a4,4 0,0 1,-4 -4v-5a4,4 0,0 1,4 -4z"/>
+    <!-- X de marca: trazo verde + trazo blanco -->
+    <path android:strokeColor="#2ee66b" android:strokeWidth="8" android:strokeLineCap="round"
+        android:pathData="M41,37 L67,63"/>
+    <path android:strokeColor="#ffffff" android:strokeWidth="8" android:strokeLineCap="round"
+        android:pathData="M67,37 L41,63"/>
+    <!-- Espacio + enter azul -->
+    <path android:fillColor="#4a90f5" android:pathData="M42,68h24a4,4 0,0 1,4 4v0a4,4 0,0 1,-4 4H42a4,4 0,0 1,-4 -4v0a4,4 0,0 1,4 -4z"/>
 </vector>
