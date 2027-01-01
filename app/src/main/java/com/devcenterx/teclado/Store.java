@@ -100,6 +100,14 @@ final class Store {
         prefs(c).edit().putString("learned", new JSONObject(map).toString()).apply();
     }
 
+    static boolean forget(Context c, String word) {
+        if (word == null) return false;
+        Map<String, Integer> map = learned(c);
+        boolean removed = map.remove(word.toLowerCase(java.util.Locale.ROOT)) != null;
+        if (removed) prefs(c).edit().putString("learned", new JSONObject(map).toString()).apply();
+        return removed;
+    }
+
     static List<String> recentEmojis(Context c) {
         List<String> out = new ArrayList<>();
         String s = prefs(c).getString("emoji_recent", "");
