@@ -24,11 +24,19 @@ import android.widget.ScrollView;
 import android.widget.Switch;
 import android.widget.TextView;
 import android.widget.Toast;
+import android.net.Uri;
+import java.io.BufferedReader;
+import java.io.InputStream;
+import java.io.InputStreamReader;
+import java.io.OutputStream;
+import java.nio.charset.StandardCharsets;
 
 /**
- * Configuración v3.3: simple a la vista, poco texto, iconos vectoriales,
- * cada ajuste funciona de verdad en el teclado. Nada se mueve al cambiar
- * opciones: se conserva el scroll y el texto de prueba al reconstruir.
+ * Inicio y configuración v6 remodelados: logo protagonista, estado del
+ * teclado de un vistazo, probar aquí, apariencia con vista previa,
+ * Inteligencia (cuánto aprendió), diccionario personal y atajos, placer
+ * al escribir y respaldo local. Poco texto, iconos Phosphor grandes.
+ * Nada se mueve al cambiar opciones: scroll y texto se conservan.
  */
 public class MainActivity extends Activity {
     private Theme theme;
@@ -107,6 +115,8 @@ public class MainActivity extends Activity {
         root.addView(header());
         root.addView(activationCard());
         root.addView(testCard());
+        root.addView(intelligenceCard());
+        root.addView(dictionaryCard());
         root.addView(appearanceCard());
         root.addView(writingCard());
         root.addView(featuresCard());
@@ -125,17 +135,39 @@ public class MainActivity extends Activity {
         box.exactKeyboardHeight = false;
         box.setOrientation(LinearLayout.VERTICAL);
         box.setGravity(Gravity.CENTER_HORIZONTAL);
-        box.setPadding(dp(18), dp(20), dp(18), dp(22));
+        box.setPadding(dp(18), dp(28), dp(18), dp(26));
         Icons.IconView logo = new Icons.IconView(this, Icons.Kind.LOGO, theme.onSurface);
         logo.setContentDescription("Logo: teclado completo en miniatura, tecla central verde con la X de DevCenterX, espacio y enter azul");
-        box.addView(logo, new LinearLayout.LayoutParams(dp(148), dp(148)));
-        TextView title = text("Teclado DevCenterX", 28, theme.onSurface, true);
+        LinearLayout.LayoutParams logoLp = new LinearLayout.LayoutParams(dp(196), dp(196));
+        logoLp.gravity = Gravity.CENTER_HORIZONTAL;
+        box.addView(logo, logoLp);
+        TextView title = text("Teclado DevCenterX", 34, theme.onSurface, true);
         title.setGravity(Gravity.CENTER);
         box.addView(title);
-        TextView sub = text("Español · Matrix · todo local y privado", 14,
+        TextView sub = text("Matrix · aprende de ti · todo local y privado", 15,
                 theme.onSurfaceVariant, false);
         sub.setGravity(Gravity.CENTER);
         box.addView(sub);
+        // Chips de un vistazo: idioma, aprendizaje, sin internet.
+        LinearLayout chips = new LinearLayout(this);
+        chips.setOrientation(LinearLayout.HORIZONTAL);
+        chips.setGravity(Gravity.CENTER);
+        String lang = Store.prefs(this).getString("kb_lang", "es");
+        String langName = "en".equals(lang) ? "English" : "pt".equals(lang)
+                ? "Português" : "fr".equals(lang) ? "Français" : "Español";
+        for (String chipText : new String[]{langName,
+                Store.model(this).learnedWords() + " aprendidas",
+                "Sin internet"}) {
+            TextView chip = text(chipText, 12, theme.onSurface, true);
+            chip.setGravity(Gravity.CENTER);
+            chip.setBackground(theme.rounded(theme.chipFill, 999, this));
+            chip.setPadding(dp(12), dp(7), dp(12), dp(7));
+            LinearLayout.LayoutParams cp = new LinearLayout.LayoutParams(-2, -2);
+            cp.setMargins(dp(4), dp(12), dp(4), 0);
+            chip.setLayoutParams(cp);
+            chips.addView(chip);
+        }
+        box.addView(chips);
         boolean ready = imeEnabled() && imeSelected();
         TextView status = text(ready ? "✓  Listo para escribir" : "Falta activarlo abajo",
                 13, ready ? theme.primary : theme.onSurfaceVariant, true);
@@ -218,6 +250,213 @@ public class MainActivity extends Activity {
         return c;
     }
 
+
+    // ---------- Inteligencia: cuánto aprendió, nivel, respaldo ----------
+    private View intelligenceCard() {
+        LinearLayout c = card();
+        c.addView(sectionTitle(Icons.Kind.SPARKLE, "Inteligencia"));
+        Learn.Model m = Store.model(this);
+        LinearLayout stats = new LinearLayout(this);
+        stats.setOrientation(LinearLayout.HORIZONTAL);
+        stats.addView(statBox(String.valueOf(m.learnedWords()), "palabras"));
+        stats.addView(statBox(String.valueOf(m.learnedPhrases()), "frases"));
+        stats.addView(statBox(String.valueOf(m.learnedCorrections()), "correcciones"));
+        c.addView(stats);
+        double acc = m.accuracy();
+        c.addView(hint(acc < 0
+                ? "Se entrena solo con lo que confirmas. Si deshaces una "
+                        + "corrección, aprende a no repetirla."
+                : "Aciertos de corrección: " + Math.round(acc * 100)
+                        + "% · entrenamientos: " + m.trained));
+        c.addView(label("Nivel de autocorrección"));
+        c.addView(segmented("autocorrect_level", "normal",
+                new String[][]{{"suave", "Suave"}, {"normal", "Normal"}, {"fuerte", "Fuerte"}}));
+        c.addView(toggle(Icons.Kind.SHIELD, "Aprender de mi escritura",
+                "Palabras, frases y emojis solo en tu teléfono", "learn_on", true));
+        c.addView(toggle(Icons.Kind.LOCK, "Modo incógnito",
+                "No aprende ni guarda copias mientras esté activo", "incognito", false));
+        Button exportBtn = pill("Exportar respaldo local", false);
+        exportBtn.setOnClickListener(v -> {
+            Intent i = new Intent(Intent.ACTION_CREATE_DOCUMENT);
+            i.addCategory(Intent.CATEGORY_OPENABLE);
+            i.setType("text/plain");
+            i.putExtra(Intent.EXTRA_TITLE, "teclado-devcenterx-respaldo.txt");
+            try { startActivityForResult(i, 41); }
+            catch (Exception e) { Toast.makeText(this,
+                    "No hay app para guardar el archivo", Toast.LENGTH_SHORT).show(); }
+        });
+        c.addView(exportBtn);
+        Button importBtn = pill("Importar respaldo local", false);
+        importBtn.setOnClickListener(v -> {
+            Intent i = new Intent(Intent.ACTION_OPEN_DOCUMENT);
+            i.addCategory(Intent.CATEGORY_OPENABLE);
+            i.setType("text/plain");
+            try { startActivityForResult(i, 42); }
+            catch (Exception e) { Toast.makeText(this,
+                    "No hay app para abrir el archivo", Toast.LENGTH_SHORT).show(); }
+        });
+        c.addView(importBtn);
+        c.addView(hint("El respaldo guarda ajustes, diccionario, atajos y "
+                + "aprendizaje en un archivo tuyo. Sin portapapeles, sin nube."));
+        Button clearLearn = pill("Borrar solo lo aprendido", false);
+        clearLearn.setOnClickListener(v -> new AlertDialog.Builder(this)
+                .setTitle("¿Borrar lo aprendido?")
+                .setMessage("Se borran palabras, frases y correcciones "
+                        + "aprendidas. Tu diccionario y atajos se quedan.")
+                .setNegativeButton("Cancelar", null)
+                .setPositiveButton("Borrar", (d, w) -> {
+                    Store.clearLearningOnly(this);
+                    Toast.makeText(this, "Aprendizaje borrado", Toast.LENGTH_SHORT).show();
+                    build();
+                }).show());
+        c.addView(clearLearn);
+        return c;
+    }
+    private View statBox(String value, String label) {
+        LinearLayout box = new LinearLayout(this);
+        box.setOrientation(LinearLayout.VERTICAL);
+        box.setGravity(Gravity.CENTER);
+        box.setBackground(theme.rounded(theme.chipFill, 18, this));
+        box.setPadding(dp(8), dp(12), dp(8), dp(12));
+        TextView v = text(value, 24, theme.onSurface, true);
+        v.setGravity(Gravity.CENTER);
+        box.addView(v);
+        TextView l = text(label, 12, theme.onSurfaceVariant, false);
+        l.setGravity(Gravity.CENTER);
+        box.addView(l);
+        LinearLayout.LayoutParams p = new LinearLayout.LayoutParams(0, -2, 1);
+        p.setMargins(dp(4), dp(10), dp(4), 0);
+        box.setLayoutParams(p);
+        return box;
+    }
+
+    // ---------- Diccionario personal y atajos editables ----------
+    private View dictionaryCard() {
+        LinearLayout c = card();
+        c.addView(sectionTitle(Icons.Kind.PENCIL, "Diccionario y atajos"));
+        Learn.Model m = Store.model(this);
+        c.addView(hint("Tus palabras nunca se corrigen. Un atajo se expande "
+                + "al pulsar espacio: dcx → DevCenterX."));
+        if (m.personal.isEmpty()) c.addView(hint("Sin palabras personales todavía."));
+        for (String w : new java.util.ArrayList<>(m.personal)) {
+            LinearLayout row = new LinearLayout(this);
+            row.setOrientation(LinearLayout.HORIZONTAL);
+            row.setGravity(Gravity.CENTER_VERTICAL);
+            row.setMinimumHeight(dp(48));
+            TextView t = text(w, 16, theme.onSurface, false);
+            row.addView(t, new LinearLayout.LayoutParams(0, -2, 1));
+            Button del = pill("Borrar", false);
+            del.setLayoutParams(new LinearLayout.LayoutParams(dp(104), dp(44)));
+            del.setOnClickListener(v -> {
+                Store.model(this).removePersonal(w);
+                Store.saveModel(this);
+                build();
+            });
+            row.addView(del);
+            c.addView(row);
+        }
+        EditText wordField = editField("Palabra personal, ej. Xochimilco");
+        c.addView(wordField);
+        Button addWord = pill("Añadir palabra", true);
+        addWord.setOnClickListener(v -> {
+            String w = wordField.getText().toString().trim();
+            if (Store.model(this).addPersonal(w)) {
+                Store.saveModel(this);
+                Toast.makeText(this, "«" + w + "» añadida", Toast.LENGTH_SHORT).show();
+                build();
+            } else Toast.makeText(this, "Palabra no válida o repetida",
+                    Toast.LENGTH_SHORT).show();
+        });
+        c.addView(addWord);
+        if (!m.shortcuts.isEmpty()) c.addView(label("Atajos"));
+        for (java.util.Map.Entry<String, String> e
+                : new java.util.ArrayList<>(m.shortcuts.entrySet())) {
+            LinearLayout row = new LinearLayout(this);
+            row.setOrientation(LinearLayout.HORIZONTAL);
+            row.setGravity(Gravity.CENTER_VERTICAL);
+            row.setMinimumHeight(dp(48));
+            TextView t = text(e.getKey() + " → " + e.getValue(), 15, theme.onSurface, false);
+            row.addView(t, new LinearLayout.LayoutParams(0, -2, 1));
+            Button del = pill("Borrar", false);
+            del.setLayoutParams(new LinearLayout.LayoutParams(dp(104), dp(44)));
+            String key = e.getKey();
+            del.setOnClickListener(v -> {
+                Store.model(this).removeShortcut(key);
+                Store.saveModel(this);
+                build();
+            });
+            row.addView(del);
+            c.addView(row);
+        }
+        EditText shortField = editField("Atajo, ej. dcx");
+        c.addView(shortField);
+        EditText expField = editField("Se expande a, ej. DevCenterX");
+        c.addView(expField);
+        Button addShort = pill("Añadir atajo", true);
+        addShort.setOnClickListener(v -> {
+            if (Store.model(this).addShortcut(shortField.getText().toString(),
+                    expField.getText().toString())) {
+                Store.saveModel(this);
+                Toast.makeText(this, "Atajo añadido", Toast.LENGTH_SHORT).show();
+                build();
+            } else Toast.makeText(this, "Atajo no válido", Toast.LENGTH_SHORT).show();
+        });
+        c.addView(addShort);
+        return c;
+    }
+    private EditText editField(String hintText) {
+        EditText f = new EditText(this);
+        f.setHint(hintText);
+        f.setHintTextColor(theme.onSurfaceVariant);
+        f.setTextColor(theme.onSurface);
+        f.setTextSize(16);
+        f.setBackground(theme.rounded(theme.chipFill, 16, this));
+        f.setPadding(dp(16), dp(12), dp(16), dp(12));
+        f.setSingleLine(true);
+        LinearLayout.LayoutParams p = new LinearLayout.LayoutParams(-1, -2);
+        p.setMargins(0, dp(10), 0, 0);
+        f.setLayoutParams(p);
+        return f;
+    }
+
+    @Override protected void onActivityResult(int request, int result, Intent data) {
+        super.onActivityResult(request, result, data);
+        if (result != RESULT_OK || data == null || data.getData() == null) return;
+        Uri uri = data.getData();
+        if (request == 41) {
+            try (OutputStream out = getContentResolver().openOutputStream(uri)) {
+                if (out == null) throw new java.io.IOException("sin salida");
+                out.write(Store.exportBackup(this).getBytes(StandardCharsets.UTF_8));
+                Toast.makeText(this, "Respaldo guardado", Toast.LENGTH_SHORT).show();
+            } catch (Exception e) {
+                Toast.makeText(this, "No se pudo guardar el respaldo",
+                        Toast.LENGTH_SHORT).show();
+            }
+        } else if (request == 42) {
+            try (InputStream in = getContentResolver().openInputStream(uri)) {
+                if (in == null) throw new java.io.IOException("sin entrada");
+                StringBuilder sb = new StringBuilder();
+                try (BufferedReader br = new BufferedReader(
+                        new InputStreamReader(in, StandardCharsets.UTF_8))) {
+                    String line;
+                    while ((line = br.readLine()) != null) {
+                        sb.append(line).append('\n');
+                        if (sb.length() > 4_000_000) break;
+                    }
+                }
+                if (Store.importBackup(this, sb.toString())) {
+                    Toast.makeText(this, "Respaldo importado", Toast.LENGTH_SHORT).show();
+                    build();
+                } else Toast.makeText(this,
+                        "Ese archivo no es un respaldo válido; no se tocó nada",
+                        Toast.LENGTH_SHORT).show();
+            } catch (Exception e) {
+                Toast.makeText(this, "No se pudo leer el archivo",
+                        Toast.LENGTH_SHORT).show();
+            }
+        }
+    }
+
     private View appearanceCard() {
         LinearLayout c = card();
         c.addView(sectionTitle(Icons.Kind.SPARKLE, "Apariencia"));
@@ -230,9 +469,10 @@ public class MainActivity extends Activity {
         c.addView(label("Tema"));
         c.addView(segmented("theme", "matrix",
                 new String[][]{{"matrix", "Matrix"}, {"matrix_soft", "Suave"}, {"light", "Claro"}}));
-        c.addView(label("Tamaño"));
+        c.addView(label("Altura del teclado"));
         c.addView(segmented("kb_height", "normal",
-                new String[][]{{"small", "Pequeño"}, {"normal", "Exacto"}, {"large", "Grande"}}));
+                new String[][]{{"xsmall", "Mini"}, {"small", "Pequeño"},
+                        {"normal", "Exacto"}, {"large", "Grande"}, {"xlarge", "XL"}}));
         c.addView(hint("Exacto = el tamaño de tu captura. Nunca salta al escribir."));
         c.addView(label("Una mano"));
         c.addView(segmented("one_hand", "off",
@@ -247,8 +487,14 @@ public class MainActivity extends Activity {
         c.addView(sectionTitle(Icons.Kind.CURSOR, "Escritura"));
         c.addView(toggle(Icons.Kind.SPARKLE, "Sugerencias",
                 "3 palabras arriba, aprende de ti", "suggestions", true));
-        c.addView(toggle(Icons.Kind.CHECK, "Autocorrección",
-                "Corrige al dar espacio", "autocorrect", true));
+        c.addView(toggle(Icons.Kind.CHECK, "Autocorrección inteligente",
+                "Acentos, vecinas y pegadas · borra para deshacer", "autocorrect", true));
+        c.addView(toggle(Icons.Kind.SPARKLE, "Predicción siguiente palabra",
+                "Por contexto, todo local sin internet", "prediction", true));
+        c.addView(toggle(Icons.Kind.EMOJI, "Emoji sugerido",
+                "Según la palabra que escribes", "emoji_suggest", true));
+        c.addView(toggle(Icons.Kind.SPARKLE, "Burbuja de tecla",
+                "La letra grande sobre el dedo al presionar", "key_popup", true));
         c.addView(toggle(Icons.Kind.SHIFT, "Mayúscula automática",
                 "Al empezar y tras punto", "autocap", true));
         c.addView(toggle(Icons.Kind.HAND, "Deslizar para escribir",
@@ -267,8 +513,9 @@ public class MainActivity extends Activity {
                 "Sin internet, desde la barra de arriba"));
         c.addView(label("Idioma del traductor"));
         c.addView(segmented("translate_pair", "es-en",
-                new String[][]{{"es-en", "ES→EN"}, {"es-pt", "ES→PT"},
-                        {"es-fr", "ES→FR"}, {"en-es", "EN→ES"}}));
+                new String[][]{{"es-en", "ES→EN"}, {"en-es", "EN→ES"},
+                        {"es-pt", "ES→PT"}, {"pt-es", "PT→ES"},
+                        {"es-fr", "ES→FR"}, {"fr-es", "FR→ES"}}));
         c.addView(featureRow(Icons.Kind.MIC, "Dictado por voz",
                 micGranted() ? "Micrófono permitido ✓" : "Permite el micrófono con el botón"));
         if (!micGranted()) {
@@ -283,7 +530,8 @@ public class MainActivity extends Activity {
                 "Cursor, seleccionar, copiar y pegar"));
         c.addView(label("Idioma del teclado"));
         c.addView(segmented("kb_lang", "es",
-                new String[][]{{"es", "Español"}, {"en", "English"}}));
+                new String[][]{{"es", "Español"}, {"en", "English"},
+                        {"pt", "Português"}, {"fr", "Français"}}));
         c.addView(toggle(Icons.Kind.FLOATING, "Teclado flotante",
                 "Compacto y centrado, como Gboard", "floating", false));
         c.addView(featureRow(Icons.Kind.GIF, "GIF y pegatinas locales",
@@ -293,11 +541,20 @@ public class MainActivity extends Activity {
 
     private View soundCard() {
         LinearLayout c = card();
-        c.addView(sectionTitle(Icons.Kind.SOUND, "Sonido y vibración"));
+        c.addView(sectionTitle(Icons.Kind.SPARKLE, "Placer al escribir"));
+        c.addView(label("Tecla que se hunde y regresa"));
+        c.addView(segmented("feel_level", "normal",
+                new String[][]{{"off", "Apagado"}, {"suave", "Suave"}, {"normal", "Normal"}}));
         c.addView(toggle(Icons.Kind.HAND, "Vibración al tocar",
-                "Un toque suave en cada tecla", "vibration", true));
+                "Háptica fina en cada tecla", "vibration", true));
+        c.addView(label("Intensidad de vibración"));
+        c.addView(segmented("vib_level", "normal",
+                new String[][]{{"suave", "Suave"}, {"normal", "Normal"}, {"fuerte", "Fuerte"}}));
         c.addView(toggle(Icons.Kind.SOUND, "Sonido al tocar",
-                "Clic de tecla del teléfono", "sound", false));
+                "Clic agradable y bajito", "sound", false));
+        c.addView(label("Volumen del clic"));
+        c.addView(segmented("sound_level", "normal",
+                new String[][]{{"suave", "Suave"}, {"normal", "Normal"}, {"fuerte", "Fuerte"}}));
         return c;
     }
 
@@ -317,7 +574,11 @@ public class MainActivity extends Activity {
             chips.addView(chip);
         }
         c.addView(chips);
-        c.addView(hint("Lo que escribes no sale de tu teléfono. En contraseñas no aprende ni sugiere."));
+        c.addView(hint("Lo que escribes no sale de tu teléfono: sin internet, la "
+                + "inteligencia es local. En contraseñas, enlaces, correos, números "
+                + "e incógnito no corrige, no sugiere ni aprende. Lo de servidor de "
+                + "Google (GIF en la nube, traducción neuronal, sincronización) no "
+                + "se finge: aquí todo es equivalente local o no está."));
         Button clear = pill("Borrar datos aprendidos y copias", false);
         clear.setOnClickListener(v -> new AlertDialog.Builder(this)
                 .setTitle("¿Borrar datos locales?")
@@ -344,7 +605,10 @@ public class MainActivity extends Activity {
         texts.setOrientation(LinearLayout.VERTICAL);
         texts.setPadding(dp(14), 0, 0, 0);
         texts.addView(text("Teclado DevCenterX", 17, theme.onSurface, true));
-        texts.addView(text("Versión 5.0.0 · Gratis y de código abierto", 13,
+        texts.addView(text("Versión 6.1.0 · Gratis y de código abierto", 13,
+                theme.onSurfaceVariant, false));
+        texts.addView(text("Diccionarios locales: ES " + Smart.dictSizeEs()
+                + " · EN " + Smart.dictSizeEn() + " formas", 12,
                 theme.onSurfaceVariant, false));
         texts.addView(text("Iconos Phosphor Fill (MIT) · phosphoricons.com", 12,
                 theme.onSurfaceVariant, false));

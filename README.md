@@ -1,92 +1,63 @@
-<p align="center">
-  <img src="capturas/logo.png" alt="Logo Teclado DevCenterX" width="160">
-</p>
+# Teclado DevCenterX 6.1.0
 
-<h1 align="center">Teclado DevCenterX 5.0.0</h1>
+Teclado Android en español e inglés, estilo Matrix verde, familiar como
+Gboard y **100% local**: sin permiso de internet, sin cuenta y sin anuncios.
 
-<p align="center">
-  Teclado Android en español e inglés, estilo Matrix verde, con altura fija:
-  nada se mueve al presionar ni cuando aparecen sugerencias o paneles.<br>
-  <b>Todo local: sin permiso de internet, sin cuenta y sin anuncios.</b>
-</p>
+<p align="center"><img src="capturas/logo.png" alt="Logo Teclado DevCenterX" width="140"></p>
 
-<p align="center">
-  <a href="https://github.com/DevCenterX/DevCenterX-Keyboard/releases/latest"><b>Descargar APK (última versión)</b></a>
-</p>
-
-## Capturas
-
-| Teclado | Sugerencias | Menú |
+| Teclado | Traductor | Menú |
 |---|---|---|
-| ![Teclado Matrix](capturas/v5-teclado.png) | ![Sugerencias](capturas/v5-sugerencias.png) | ![Menú](capturas/v5-menu.png) |
+| ![Teclado](capturas/v61-teclado.png) | ![Traductor](capturas/v61-traductor.png) | ![Menú](capturas/v61-menu.png) |
 
-| Portapapeles | Traductor | Emojis | Configuración |
+| Portapapeles | Emojis | Tableta | Horizontal |
 |---|---|---|---|
-| ![Portapapeles](capturas/v5-portapapeles.png) | ![Traductor](capturas/v5-traductor.png) | ![Emojis](capturas/v5-emojis.png) | ![Configuración](capturas/v5-configuracion.png) |
+| ![Portapapeles](capturas/v61-portapapeles.png) | ![Emojis](capturas/v61-emojis.png) | ![Tableta](capturas/v61-tableta.png) | ![Horizontal](capturas/v61-horizontal.png) |
 
-## Novedades 5.0.0
-
-- Traductor y emojis/GIF/pegatinas crecen como Gboard con transición suave
-  de 160 ms; ninguna fila se aplasta ni se corta el texto de ayuda.
-- Paneles con entrada suave, sin teclas fantasma encimadas; desplazamiento
-  de emojis y portapapeles sin rebote.
-- Icono de mayúsculas por estado: contorno en minúsculas, relleno en una
-  mayúscula y relleno con raya en bloqueo.
-- Menú página 2 con etiquetas completas: Una mano, Compartir, Cambiar
-  tamaño, Deshacer, Autocompletar, Siguiente idioma; Pegatina completa.
-- GIF locales animados con categorías; emojis con categorías arriba;
-  kaomoji Clásicos/Sonrisas/Amor/Abrazos.
-- Símbolos sin emojis recientes encimados en la barra.
-
-## Funciones
-
-- Sugerencias que aprenden en el teléfono y autocorrección (español/inglés).
-- Deslizar para escribir, borrar palabra deslizando y mover el cursor
-  deslizando en la barra espaciadora.
-- Acentos con toque largo, fila de números y símbolos estilo Gboard.
-- Portapapeles completo: recientes y fijados, tarjetas, seleccionar,
-  papelera, pin y notas fijadas. Los datos quedan solo en el teléfono.
-- Traductor local estilo Gboard: píldoras Español ⇄ Inglés, traducción en
-  vivo al escribir y ✓ para insertar.
-- Emojis con buscador y categorías, GIF y pegatinas locales, kaomoji.
-- Dictado por voz es-MX, editar texto, una mano, teclado flotante.
-- Temas Matrix, Matrix suave y Claro, con el fondo Matrix oficial
-  (lluvia binaria 0/1) incrustado en la app.
-- Configuración por secciones: apariencia, escritura, funciones,
-  sonido y vibración, privacidad y ajustes.
-- Iconos Phosphor Fill (MIT, ver `LICENSE-PHOSPHOR.txt`).
-
-## Privacidad
-
-- **Sin permiso de internet**: el manifiesto no declara `INTERNET`.
-  Sugerencias, portapapeles y traductor funcionan en el teléfono.
-- Sin cuenta, sin anuncios y sin rastreo.
-- El portapapeles no se guarda en campos de contraseña.
+**Descargar:** [última release](https://github.com/DevCenterX/DevCenterX-Keyboard/releases/latest)
 
 ## Instalar
+1. Descarga `DevCenterX-Teclado.apk` de la última release.
+2. Instálalo y abre la app.
+3. Sigue **Activar → Elegir teclado** y elige Teclado DevCenterX.
+Si Android no deja actualizar sobre una instalación anterior, desinstala
+la anterior e instala esta.
 
-1. Descarga `DevCenterX-Teclado.apk` desde la
-   [última versión](https://github.com/DevCenterX/DevCenterX-Keyboard/releases/latest).
-2. Instala el APK y abre la app.
-3. Sigue **Activar → Elegir teclado** y selecciona Teclado DevCenterX.
+## Funciones
+- Sugerencias, autocorrección profesional y predicción que **se entrenan
+  solas en tu teléfono** (si deshaces una corrección, deja de insistir).
+- Deslizar para escribir, borrar palabra/frase deslizando, cursor en el
+  espacio, acentos con toque largo, deshacer.
+- Portapapeles estilo Gboard: recientes, fijados, seleccionar, papelera.
+- Traductor local Español ⇄ Inglés (y PT/FR básico) con ✓ para insertar.
+- Emojis con buscador y fusión, GIF y pegatinas locales, kaomoji.
+- Dictado por voz, editar texto, una mano, flotante, temas y alturas.
+- Diccionario personal y atajos, incógnito que no aprende.
+- Responsive: teléfonos chicos/grandes, plegables, tabletas, horizontal
+  y pantalla partida, sin nada aplastado ni cortado.
 
-Si Android no deja actualizar sobre una instalación anterior (firma
-distinta), desinstala la anterior e instala esta.
+## Privacidad
+Sin permiso `INTERNET`. Solo `VIBRATE` y micrófono (para dictado).
+Lo aprendido vive en tu teléfono, se puede ver, exportar y borrar en
+Ajustes → Inteligencia. Nunca aprende en contraseñas.
 
-## Compilar desde el código
+## Paridad honesta
+Lo que en Gboard depende de servidores de Google (GIF en la nube,
+traducción neuronal, sincronización) no se finge: hay equivalente local
+o está declarado en [PARIDAD-GBOARD.md](PARIDAD-GBOARD.md).
 
-Requisitos: JDK 17 y Android SDK con `platforms;android-36` y
-`build-tools;35.0.0`. Con `ANDROID_SDK_ROOT` (o `ANDROID_HOME`) y
-`JAVA_HOME` definidos:
-
+## Desarrollo
 ```bash
-bash build-manual.sh
+bash build-manual.sh   # compila y firma el APK (clave debug local)
 ```
+Pruebas JVM (miles de aserciones, matriz de tamaños incluida):
+ver [tests/](tests/) — `BrainTest`, `V6Test` y `MegaTest`.
 
-Genera `DevCenterX-Teclado.apk` firmado con una clave debug local
-(`debug.keystore`, no se publica). El fondo Matrix y las capturas se
-guardan en el repo como `.b64` y el script/workflow los materializa.
+## Comunidad
+- [CONTRIBUTING.md](CONTRIBUTING.md) — cómo ayudar
+- [CODE_OF_CONDUCT.md](CODE_OF_CONDUCT.md) — normas de convivencia
+- [CHANGELOG.md](CHANGELOG.md) — historial de versiones
 
-## Licencias
-
-Iconos Phosphor: MIT (`LICENSE-PHOSPHOR.txt`).
+## Licencia
+Código bajo licencia MIT (ver [LICENSE](LICENSE)).
+Iconos [Phosphor](https://phosphoricons.com) (MIT, ver
+`LICENSE-PHOSPHOR.txt`). El fondo Matrix y el logo son de DevCenterX.

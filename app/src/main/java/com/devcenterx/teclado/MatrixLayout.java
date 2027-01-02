@@ -19,7 +19,7 @@ import java.util.List;
 import java.util.Random;
 
 /**
- * Fondo Matrix: la imagen oficial de DevCenterX (lluvia binaria 0/1,
+ * Fondo Matrix: la imagen oficial DevCenterX (lluvia binaria 0/1,
  * brillos arriba, oscuro abajo) incrustada en el APK, recortada tipo
  * fill sin deformar y oscurecida lo justo para leer teclas y texto.
  * Se cachea en un Bitmap para no gastar batería en cada tecla.
@@ -46,7 +46,7 @@ final class MatrixLayout extends LinearLayout {
     final List<PointF> trail = new ArrayList<>();
     private final Theme theme;
     private Bitmap cache;
-    private static Bitmap fondo; // imagen oficial, decodificada una vez
+    private static Bitmap fondo; // imagen oficial DevCenterX, decodificada una vez
     private final Paint trailPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
 
     @Override protected void onMeasure(int wSpec, int hSpec) {
@@ -54,7 +54,12 @@ final class MatrixLayout extends LinearLayout {
         int w = MeasureSpec.getSize(wSpec);
         float density = getResources().getDisplayMetrics().density;
         float widthDp = w / density;
-        float heightDp = Math.max(200f, Math.min(360f, widthDp * HEIGHT_RATIO)) * heightFactor * panelRatio;
+        float screenHeightDp = getResources().getDisplayMetrics().heightPixels / density;
+        // v6.1: geometría responsive probada en miles de tamaños
+        // (Geometry + MegaTest): chicos con mínimo tocable, grandes
+        // centrados, horizontal/partida sin tapar la pantalla.
+        float heightDp = Geometry.heightDp(widthDp, screenHeightDp,
+                heightFactor, panelRatio);
         int h = Math.round(heightDp * density) + bottomInset;
         super.onMeasure(MeasureSpec.makeMeasureSpec(w, MeasureSpec.EXACTLY),
                 MeasureSpec.makeMeasureSpec(h, MeasureSpec.EXACTLY));
@@ -108,19 +113,32 @@ final class MatrixLayout extends LinearLayout {
 
     @Override protected void dispatchDraw(Canvas canvas) {
         super.dispatchDraw(canvas);
-        // Estela glide por encima, sin mover ninguna tecla.
+        // Estela luminosa Matrix del glide: halo suave + núcleo brillante
+        // que se desvanece hacia la cola. Sin arcoíris, sin mover teclas.
         if (trail.size() > 1) {
             float d = getResources().getDisplayMetrics().density;
             trailPaint.setStyle(Paint.Style.STROKE);
             trailPaint.setStrokeCap(Paint.Cap.ROUND);
             trailPaint.setStrokeJoin(Paint.Join.ROUND);
-            trailPaint.setStrokeWidth(5f * d);
+            int n = trail.size();
+            for (int pass = 0; pass < 2; pass++) {
+                for (int i = 1; i < n; i++) {
+                    float t = i / (float) n; // cola tenue, cabeza brillante
+                    trailPaint.setStrokeWidth((pass == 0 ? 11f : 4.5f) * d * (0.5f + 0.5f * t));
+                    trailPaint.setColor(theme.primary);
+                    trailPaint.setAlpha((int) ((pass == 0 ? 55 : 215) * t));
+                    canvas.drawLine(trail.get(i - 1).x, trail.get(i - 1).y,
+                            trail.get(i).x, trail.get(i).y, trailPaint);
+                }
+            }
+            // Cabeza luminosa en el dedo.
+            PointF head = trail.get(n - 1);
+            trailPaint.setStyle(Paint.Style.FILL);
             trailPaint.setColor(theme.primary);
-            trailPaint.setAlpha(190);
-            android.graphics.Path path = new android.graphics.Path();
-            path.moveTo(trail.get(0).x, trail.get(0).y);
-            for (int i = 1; i < trail.size(); i++) path.lineTo(trail.get(i).x, trail.get(i).y);
-            canvas.drawPath(path, trailPaint);
+            trailPaint.setAlpha(70);
+            canvas.drawCircle(head.x, head.y, 13f * d, trailPaint);
+            trailPaint.setAlpha(230);
+            canvas.drawCircle(head.x, head.y, 4.5f * d, trailPaint);
         }
     }
 
@@ -131,7 +149,7 @@ final class MatrixLayout extends LinearLayout {
         Paint p = new Paint(Paint.ANTI_ALIAS_FLAG);
 
         if (theme.dark) {
-            // Fondo oficial, fill sin deformar, anclado arriba
+            // Fondo oficial DevCenterX, fill sin deformar, anclado arriba
             // para conservar los brillos; recorte centrado en horizontal.
             if (fondo == null) {
                 fondo = BitmapFactory.decodeResource(getResources(),
