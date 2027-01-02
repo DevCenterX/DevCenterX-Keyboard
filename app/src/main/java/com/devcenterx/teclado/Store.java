@@ -76,6 +76,22 @@ final class Store {
         return t.startsWith("http://") || t.startsWith("https://") || t.startsWith("www.");
     }
 
+    static boolean isEmailClip(String text) {
+        return text != null && text.trim().matches("^[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\\.[A-Za-z]{2,}$");
+    }
+    static boolean isPhoneClip(String text) {
+        if (text == null) return false;
+        String t = text.trim();
+        return t.matches("^[+()\\-\\s0-9]{6,20}$") && t.replaceAll("\\D", "").length() >= 6;
+    }
+    static boolean isLocationClip(String text) {
+        if (text == null) return false;
+        String t = text.trim().toLowerCase(java.util.Locale.ROOT);
+        return t.contains("maps.google") || t.contains("goo.gl/maps")
+                || t.matches("^-?\\d{1,3}\\.\\d+\\s*,\\s*-?\\d{1,3}\\.\\d+$")
+                || t.startsWith("ubicación:") || t.startsWith("ubicacion:");
+    }
+
     static void addClip(Context c, String text) {
         // El interruptor del panel manda de verdad: apagado, no se guarda nada.
         if (!shouldSaveClip(text, bool(c, "clipboard_on", true))) return;

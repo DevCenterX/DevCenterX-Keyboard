@@ -1,99 +1,92 @@
-# Teclado DevCenterX
+<p align="center">
+  <img src="capturas/logo.png" alt="Logo Teclado DevCenterX" width="160">
+</p>
 
-<p align="center"><img src="capturas/logo.png" alt="Logo Teclado DevCenterX" width="128"></p>
+<h1 align="center">Teclado DevCenterX 5.0.0</h1>
 
-Teclado Android en español, gratis y de código abierto. La **v3.2.0** es
-exacta a la captura de referencia Matrix —fondo verde oscuro con lluvia
-binaria, teclas translúcidas muy redondeadas, iconos vectoriales propios y
-enter azul en píldora— con el **tamaño fijo** medido de esa captura
-(926×681): nada se mueve ni salta al presionar teclas ni cuando aparecen
-sugerencias o paneles. Todo funciona en el teléfono: sin cuenta, sin
-anuncios y **sin permiso de internet**.
+<p align="center">
+  Teclado Android en español e inglés, estilo Matrix verde, con altura fija:
+  nada se mueve al presionar ni cuando aparecen sugerencias o paneles.<br>
+  <b>Todo local: sin permiso de internet, sin cuenta y sin anuncios.</b>
+</p>
 
-## Descargar
-
-APK en [Releases](https://github.com/DevCenterX/DevCenterX-Keyboard/releases):
-`DevCenterX-Teclado.apk` (v3.2.0).
-
-1. Instala el APK.
-2. Abre «Teclado DevCenterX» y toca **1 · Activar teclado**.
-3. Toca **2 · Elegir teclado** y elige Teclado DevCenterX.
-4. Permite el micrófono solo si quieres dictado por voz.
-
-Si Android no deja actualizar sobre una instalación anterior, desinstala la
-anterior e instala esta.
+<p align="center">
+  <a href="https://github.com/DevCenterX/DevCenterX-Keyboard/releases/latest"><b>Descargar APK (última versión)</b></a>
+</p>
 
 ## Capturas
 
-Todas con el mismo tamaño de teclado (926×681), en reposo y escribiendo:
-
-| Exacto a la captura | Escribiendo (sugerencias) | Menú |
+| Teclado | Sugerencias | Menú |
 |---|---|---|
-| ![Teclado exacto](capturas/teclado-exacto.png) | ![Escribiendo](capturas/teclado-escribiendo.png) | ![Menú](capturas/teclado-menu.png) |
+| ![Teclado Matrix](capturas/v5-teclado.png) | ![Sugerencias](capturas/v5-sugerencias.png) | ![Menú](capturas/v5-menu.png) |
 
-| Portapapeles | Traductor | Emojis |
-|---|---|---|
-| ![Portapapeles](capturas/teclado-portapapeles.png) | ![Traductor](capturas/teclado-traductor.png) | ![Emojis](capturas/teclado-emojis.png) |
+| Portapapeles | Traductor | Emojis | Configuración |
+|---|---|---|---|
+| ![Portapapeles](capturas/v5-portapapeles.png) | ![Traductor](capturas/v5-traductor.png) | ![Emojis](capturas/v5-emojis.png) | ![Configuración](capturas/v5-configuracion.png) |
 
-| Configuración | Logo detallado |
-|---|---|
-| ![Configuración](capturas/configuracion.png) | ![Logo](capturas/logo.png) |
+## Novedades 5.0.0
 
-Vistas previas fieles al diseño, generadas con `capturas/generar_v3.py`.
-La v3.2.0 trae logo detallado (teclado completo en miniatura, X central
-verde, enter azul y lluvia binaria) y pantalla de configuración por
-secciones con iconos vectoriales y poco texto.
+- Traductor y emojis/GIF/pegatinas crecen como Gboard con transición suave
+  de 160 ms; ninguna fila se aplasta ni se corta el texto de ayuda.
+- Paneles con entrada suave, sin teclas fantasma encimadas; desplazamiento
+  de emojis y portapapeles sin rebote.
+- Icono de mayúsculas por estado: contorno en minúsculas, relleno en una
+  mayúscula y relleno con raya en bloqueo.
+- Menú página 2 con etiquetas completas: Una mano, Compartir, Cambiar
+  tamaño, Deshacer, Autocompletar, Siguiente idioma; Pegatina completa.
+- GIF locales animados con categorías; emojis con categorías arriba;
+  kaomoji Clásicos/Sonrisas/Amor/Abrazos.
+- Símbolos sin emojis recientes encimados en la barra.
 
-## Funciones (tipo Gboard, locales)
+## Funciones
 
-- Español con ñ, fila de números, símbolos en 2 páginas y acentos con
-  toque largo.
-- Sugerencias 3 en la fila superior (mismo hueco que los iconos, sin
-  desplazar nada), autocorrección conservadora, siguiente palabra y
-  aprendizaje local; olvida una palabra con toque largo en su sugerencia.
-- Deslizar para escribir (glide) con diccionario local, deslizar en borrar
-  para borrar palabra, deslizar en espacio para mover el cursor y doble
-  espacio = punto.
-- Mayúsculas: shift, doble toque para bloqueo y autocapitalizar.
-- Barra superior con iconos vectoriales: menú, portapapeles, traductor,
-  editar texto (cursor, seleccionar, cortar, copiar, pegar) y micrófono.
-- Portapapeles local estilo Gboard: tarjetas en 2 columnas, interruptor
-  de historial, modo editar con lápiz, fijar/borrar, icono de enlace en
-  URL y pegar con un toque. No guarda códigos sensibles.
-- Traductor local con píldoras de idioma y campo propio: ES→EN/PT/FR y
-  EN→ES, traducción en vivo y ✓ para insertar. Sin internet: es un
-  diccionario propio de frases y palabras frecuentes, no nube.
-- Dictado por voz es-MX con el reconocimiento del teléfono.
-- Emojis por categorías, recientes, kaomoji y buscador. Sin GIFs: exigen
-  servidor y este teclado no usa internet.
-- Fila inferior contextual como Gboard: `/` + enter `→` en URL/búsqueda,
-  `,` + enter `⏎` en texto, `@` en email, siempre con los mismos anchos.
-- Ajustes: vibración, sonido, autocorrección, sugerencias, fila de
-  números, tema Matrix/Claro, altura pequeña/exacta/grande (exacta por
-  defecto) y modo una mano.
-- Logo DevCenterX: X verde/blanca sobre teclado Matrix con enter azul.
+- Sugerencias que aprenden en el teléfono y autocorrección (español/inglés).
+- Deslizar para escribir, borrar palabra deslizando y mover el cursor
+  deslizando en la barra espaciadora.
+- Acentos con toque largo, fila de números y símbolos estilo Gboard.
+- Portapapeles completo: recientes y fijados, tarjetas, seleccionar,
+  papelera, pin y notas fijadas. Los datos quedan solo en el teléfono.
+- Traductor local estilo Gboard: píldoras Español ⇄ Inglés, traducción en
+  vivo al escribir y ✓ para insertar.
+- Emojis con buscador y categorías, GIF y pegatinas locales, kaomoji.
+- Dictado por voz es-MX, editar texto, una mano, teclado flotante.
+- Temas Matrix, Matrix suave y Claro, con el fondo Matrix oficial
+  (lluvia binaria 0/1) incrustado en la app.
+- Configuración por secciones: apariencia, escritura, funciones,
+  sonido y vibración, privacidad y ajustes.
+- Iconos Phosphor Fill (MIT, ver `LICENSE-PHOSPHOR.txt`).
 
 ## Privacidad
 
-- Sin permiso `INTERNET`, sin cuenta y sin anuncios.
-- Solo pide `VIBRATE` y `RECORD_AUDIO` para el dictado.
-- En campos de contraseña se apagan sugerencias, aprendizaje, voz y traductor.
-- `allowBackup=false`: tus palabras y portapapeles no salen en copias de seguridad.
+- **Sin permiso de internet**: el manifiesto no declara `INTERNET`.
+  Sugerencias, portapapeles y traductor funcionan en el teléfono.
+- Sin cuenta, sin anuncios y sin rastreo.
+- El portapapeles no se guarda en campos de contraseña.
 
-## Compilar
+## Instalar
 
-Requiere JDK 17 y Android SDK con plataforma 36 y build-tools 35.0.0.
+1. Descarga `DevCenterX-Teclado.apk` desde la
+   [última versión](https://github.com/DevCenterX/DevCenterX-Keyboard/releases/latest).
+2. Instala el APK y abre la app.
+3. Sigue **Activar → Elegir teclado** y selecciona Teclado DevCenterX.
 
+Si Android no deja actualizar sobre una instalación anterior (firma
+distinta), desinstala la anterior e instala esta.
+
+## Compilar desde el código
+
+Requisitos: JDK 17 y Android SDK con `platforms;android-36` y
+`build-tools;35.0.0`. Con `ANDROID_SDK_ROOT` (o `ANDROID_HOME`) y
+`JAVA_HOME` definidos:
+
+```bash
+bash build-manual.sh
 ```
-export ANDROID_HOME=/ruta/a/android-sdk
-./build-manual.sh
-```
 
-Genera `DevCenterX-Teclado.apk` firmado con una clave debug local. También se
-puede abrir el proyecto con Gradle/Android Studio.
+Genera `DevCenterX-Teclado.apk` firmado con una clave debug local
+(`debug.keystore`, no se publica). El fondo Matrix y las capturas se
+guardan en el repo como `.b64` y el script/workflow los materializa.
 
-Paquete `com.devcenterx.teclado` · minSdk 26 · targetSdk 35 · versión 3.2.0.
+## Licencias
 
-## Licencia
-
-MIT. Ver [LICENSE](LICENSE).
+Iconos Phosphor: MIT (`LICENSE-PHOSPHOR.txt`).

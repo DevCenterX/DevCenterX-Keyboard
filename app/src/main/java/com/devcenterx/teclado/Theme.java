@@ -23,7 +23,8 @@ final class Theme {
     final int panelFill, chipFill, chipActive, enterFill, enterPressed;
     final int iconTint, iconMuted;
 
-    private Theme(boolean matrix) {
+    private Theme(boolean matrix) { this(matrix, false); }
+    private Theme(boolean matrix, boolean soft) {
         this.dark = matrix;
         if (matrix) {
             primary = c("#2ee66b"); onPrimary = c("#03240f");
@@ -37,13 +38,15 @@ final class Theme {
             surfaceHighest = argb(0x99, "#527a58");
             onSurface = c("#ffffff"); onSurfaceVariant = argb(0xd9, "#e6f5e9");
             outlineVariant = argb(0x40, "#9fe8b0");
-            bgTop = c("#0a5c22"); bgBottom = c("#021a0a"); glow = c("#19e85c");
-            rain = argb(0x2e, "#7dff9e");
-            keyFill = argb(0x8c, "#5f7f63"); keyPressed = argb(0xb3, "#7fae86");
-            keySpecial = argb(0x59, "#1d3a24"); keySpecialPressed = argb(0x80, "#2e5c38");
-            panelFill = argb(0xcc, "#062b12"); chipFill = argb(0x59, "#2e4a33");
+            bgTop = soft ? c("#0a4d24") : c("#076324");
+            bgBottom = soft ? c("#05240f") : c("#032b12");
+            glow = soft ? c("#18d656") : c("#25f56a");
+            rain = argb(0x38, "#7dff9e");
+            keyFill = argb(0xb3, "#8fbf97"); keyPressed = argb(0xd9, "#b5dcba");
+            keySpecial = argb(0x59, "#2e5c38"); keySpecialPressed = argb(0x8c, "#3d7a4a");
+            panelFill = argb(0xcc, "#062b12"); chipFill = argb(0x73, "#3c6b47");
             chipActive = argb(0x99, "#1d7a3d");
-            enterFill = c("#4a90f5"); enterPressed = c("#2f74dd");
+            enterFill = c("#6ea8ff"); enterPressed = c("#4a90f5");
             iconTint = c("#eaffef"); iconMuted = argb(0xcc, "#cfeeda");
         } else {
             // Claro verdoso: misma identidad, fondo luminoso.
@@ -72,7 +75,7 @@ final class Theme {
     static Theme of(Context ctx) {
         String pref = Store.prefs(ctx).getString("theme", "matrix");
         // Migración v1: auto/dark -> Matrix; light se conserva.
-        return new Theme(!"light".equals(pref));
+        return new Theme(!"light".equals(pref), "matrix_soft".equals(pref));
     }
 
     static boolean isMatrix(Context ctx) {
