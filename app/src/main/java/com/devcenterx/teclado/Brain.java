@@ -167,6 +167,44 @@ final class Brain {
         return (before.length() - i) + (spaces > 0 ? 0 : 0);
     }
 
+    // ---- English suggestions (Gboard EN layout) ----
+    static final String[] WORDS_EN = {
+        "hello","hi","thanks","thank","you","please","yes","no","good","morning","night","today","tomorrow",
+        "how","are","what","when","where","why","who","the","and","for","with","this","that","have","want",
+        "need","can","will","home","work","school","family","friend","phone","computer","message","email",
+        "money","price","food","water","coffee","big","small","new","better","fast","easy","hard","free",
+        "help","problem","question","answer","company","business","client","service","page","app","code",
+        "file","game","week","month","year","hour","day","well","bad","much","little","everything","nothing",
+        "always","never","also","love","happy","birthday","see","later","welcome","keyboard","spanish","english"
+    };
+    static final Map<String,String> CORRECTIONS_EN = new HashMap<>();
+    static {
+        String[][] pairs={{"hell","hello"},{"helo","hello"},{"teh","the"},{"thnaks","thanks"},{"pls","please"},
+            {"u","you"},{"ur","your"},{"im","I'm"},{"dont","don't"},{"cant","can't"},{"wont","won't"}};
+        for(String[] q:pairs) CORRECTIONS_EN.put(q[0],q[1]);
+    }
+    static List<String> suggestEn(String prefix, Map<String,Integer> learned) {
+        List<String> out=new ArrayList<>();
+        if(prefix==null||prefix.isEmpty()) return Arrays.asList("hello","thanks","yes");
+        String p=norm(prefix);
+        out.add(prefix.toLowerCase(Locale.ROOT));
+        String fix=CORRECTIONS_EN.get(p);
+        if(fix!=null&&!out.contains(fix)) out.add(fix);
+        for(String w:WORDS_EN){ if(out.size()>=3)break; if(norm(w).startsWith(p)&&!norm(w).equals(p)&&!out.contains(w)) out.add(w); }
+        if(p.equals("hell")) return Arrays.asList("Hell","He'll","Hello");
+        if(p.equals("hello")) return Arrays.asList("Hello","Hellos","Jello");
+        return out;
+    }
+    static String correctionForEn(String word){ return word==null?null:CORRECTIONS_EN.get(norm(word)); }
+    static String translatePlaceholder(String src){
+        switch(src==null?"es":src){
+            case "en": return "Type here to translate";
+            case "pt": return "Digite aqui para traduzir";
+            case "fr": return "Écrivez ici pour traduire";
+            default: return "Escribe aquí lo que quieras traducir";
+        }
+    }
+
     static String correctionFor(String word) {
         if (word == null) return null;
         return CORRECTIONS.get(norm(word));

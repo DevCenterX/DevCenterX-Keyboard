@@ -26,7 +26,7 @@ import android.widget.TextView;
 import android.widget.Toast;
 
 /**
- * Configuración v3.2: simple a la vista, poco texto, iconos vectoriales,
+ * Configuración v3.3: simple a la vista, poco texto, iconos vectoriales,
  * cada ajuste funciona de verdad en el teclado. Nada se mueve al cambiar
  * opciones: se conserva el scroll y el texto de prueba al reconstruir.
  */
@@ -94,11 +94,15 @@ public class MainActivity extends Activity {
         theme = Theme.of(this);
         builtSignature = signature();
         scroll = new ScrollView(this);
-        scroll.setFillViewport(true);
-        MatrixLayout root = new MatrixLayout(this, theme);
+        scroll.setFillViewport(false);
+        scroll.setBackgroundColor(theme.bgBottom);
+        // Raíz normal (NO MatrixLayout): MatrixLayout se mide con la altura
+        // exacta del teclado y recortaba todas las tarjetas en dispositivo.
+        // El fondo Matrix va solo en el encabezado.
+        LinearLayout root = new LinearLayout(this);
         root.setOrientation(LinearLayout.VERTICAL);
-        root.setPadding(dp(18), dp(28), dp(18), dp(36));
-        scroll.addView(root);
+        root.setPadding(0, 0, 0, dp(36));
+        scroll.addView(root, new ScrollView.LayoutParams(-1, -2));
 
         root.addView(header());
         root.addView(activationCard());
@@ -117,12 +121,14 @@ public class MainActivity extends Activity {
     // ---------- Secciones ----------
 
     private View header() {
-        LinearLayout box = new LinearLayout(this);
+        MatrixLayout box = new MatrixLayout(this, theme);
+        box.exactKeyboardHeight = false;
         box.setOrientation(LinearLayout.VERTICAL);
         box.setGravity(Gravity.CENTER_HORIZONTAL);
+        box.setPadding(dp(18), dp(20), dp(18), dp(22));
         Icons.IconView logo = new Icons.IconView(this, Icons.Kind.LOGO, theme.onSurface);
         logo.setContentDescription("Logo: teclado completo en miniatura, tecla central verde con la X de DevCenterX, espacio y enter azul");
-        box.addView(logo, new LinearLayout.LayoutParams(dp(96), dp(96)));
+        box.addView(logo, new LinearLayout.LayoutParams(dp(148), dp(148)));
         TextView title = text("Teclado DevCenterX", 28, theme.onSurface, true);
         title.setGravity(Gravity.CENTER);
         box.addView(title);
@@ -135,7 +141,9 @@ public class MainActivity extends Activity {
                 13, ready ? theme.primary : theme.onSurfaceVariant, true);
         status.setGravity(Gravity.CENTER);
         status.setBackground(theme.rounded(theme.chipFill, 999, this));
-        status.setPadding(dp(16), dp(7), dp(16), dp(7));
+        status.setIncludeFontPadding(true);
+        status.setMinHeight(dp(38));
+        status.setPadding(dp(18), dp(9), dp(18), dp(9));
         LinearLayout.LayoutParams sp = new LinearLayout.LayoutParams(-2, -2);
         sp.setMargins(0, dp(12), 0, 0);
         status.setLayoutParams(sp);
@@ -193,6 +201,13 @@ public class MainActivity extends Activity {
         field.setBackground(theme.rounded(theme.chipFill, 16, this));
         field.setPadding(dp(16), dp(14), dp(16), dp(14));
         field.setMinLines(2);
+        // Campo de texto normal multilínea: enter de retorno familiar,
+        // sin acción Enviar/Hecho que lo vuelva flecha derecha.
+        field.setInputType(android.text.InputType.TYPE_CLASS_TEXT
+                | android.text.InputType.TYPE_TEXT_FLAG_MULTI_LINE
+                | android.text.InputType.TYPE_TEXT_FLAG_CAP_SENTENCES);
+        field.setImeOptions(android.view.inputmethod.EditorInfo.IME_ACTION_NONE
+                | android.view.inputmethod.EditorInfo.IME_FLAG_NO_ENTER_ACTION);
         field.setText(testText);
         field.setSelection(field.getText().length());
         LinearLayout.LayoutParams fp = new LinearLayout.LayoutParams(-1, -2);
@@ -214,7 +229,7 @@ public class MainActivity extends Activity {
         c.addView(preview);
         c.addView(label("Tema"));
         c.addView(segmented("theme", "matrix",
-                new String[][]{{"matrix", "Matrix"}, {"light", "Claro"}}));
+                new String[][]{{"matrix", "Matrix"}, {"matrix_soft", "Suave"}, {"light", "Claro"}}));
         c.addView(label("Tamaño"));
         c.addView(segmented("kb_height", "normal",
                 new String[][]{{"small", "Pequeño"}, {"normal", "Exacto"}, {"large", "Grande"}}));
@@ -266,6 +281,13 @@ public class MainActivity extends Activity {
                 "Categorías, recientes y buscador"));
         c.addView(featureRow(Icons.Kind.CURSOR, "Editar texto",
                 "Cursor, seleccionar, copiar y pegar"));
+        c.addView(label("Idioma del teclado"));
+        c.addView(segmented("kb_lang", "es",
+                new String[][]{{"es", "Español"}, {"en", "English"}}));
+        c.addView(toggle(Icons.Kind.FLOATING, "Teclado flotante",
+                "Compacto y centrado, como Gboard", "floating", false));
+        c.addView(featureRow(Icons.Kind.GIF, "GIF y pegatinas locales",
+                "Generados en el teléfono, sin internet"));
         return c;
     }
 
@@ -322,7 +344,9 @@ public class MainActivity extends Activity {
         texts.setOrientation(LinearLayout.VERTICAL);
         texts.setPadding(dp(14), 0, 0, 0);
         texts.addView(text("Teclado DevCenterX", 17, theme.onSurface, true));
-        texts.addView(text("Versión 3.2.0 · Gratis y de código abierto", 13,
+        texts.addView(text("Versión 5.0.0 · Gratis y de código abierto", 13,
+                theme.onSurfaceVariant, false));
+        texts.addView(text("Iconos Phosphor Fill (MIT) · phosphoricons.com", 12,
                 theme.onSurfaceVariant, false));
         row.addView(texts, new LinearLayout.LayoutParams(0, -2, 1));
         c.addView(row);
@@ -337,7 +361,7 @@ public class MainActivity extends Activity {
         c.setBackground(theme.rounded(theme.panelFill, 24, this));
         c.setPadding(dp(20), dp(18), dp(20), dp(18));
         LinearLayout.LayoutParams p = new LinearLayout.LayoutParams(-1, -2);
-        p.setMargins(0, dp(14), 0, 0);
+        p.setMargins(dp(18), dp(14), dp(18), 0);
         c.setLayoutParams(p);
         return c;
     }
@@ -351,7 +375,7 @@ public class MainActivity extends Activity {
         chip.setBackground(theme.rounded(theme.chipActive, 14, this));
         Icons.IconView icon = new Icons.IconView(this, kind, theme.onSurface);
         icon.setColors(theme.onSurface, theme.secondary);
-        chip.addView(icon, new LinearLayout.LayoutParams(dp(24), dp(24)));
+        chip.addView(icon, new LinearLayout.LayoutParams(dp(26), dp(26)));
         row.addView(chip, new LinearLayout.LayoutParams(dp(42), dp(42)));
         TextView t = text("  " + title, 19, theme.onSurface, true);
         row.addView(t);
@@ -507,7 +531,7 @@ public class MainActivity extends Activity {
             // Fila inferior: ?123 · espacio Español · enter azul
             float y = top + pad + 3 * (rowH + gap);
             float[] widths = {0.16f, 0.58f, 0.18f};
-            String[] labels = {"?123", "Español", "→"};
+            String[] labels = {"?123", "Español", "⏎"};
             float x = pad;
             for (int i = 0; i < 3; i++) {
                 float keyW = (w - pad * 2 - gap * 2) * widths[i];
