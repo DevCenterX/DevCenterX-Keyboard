@@ -89,8 +89,26 @@ final class Brain {
     }
 
     static String norm(String s) {
-        String n = Normalizer.normalize(s.toLowerCase(Locale.ROOT), Normalizer.Form.NFD);
-        return n.replaceAll("\\p{M}", "");
+        if (s == null) return "";
+        StringBuilder sb = new StringBuilder(s.length());
+        for (int i = 0; i < s.length(); i++) {
+            char c = Character.toLowerCase(s.charAt(i));
+            switch (c) {
+                case 'á': case 'à': case 'ä': case 'â': case 'ã': case 'å': c = 'a'; break;
+                case 'é': case 'è': case 'ë': case 'ê': c = 'e'; break;
+                case 'í': case 'ì': case 'ï': case 'î': c = 'i'; break;
+                case 'ó': case 'ò': case 'ö': case 'ô': case 'õ': c = 'o'; break;
+                case 'ú': case 'ù': case 'ü': case 'û': c = 'u'; break;
+                case 'ý': case 'ÿ': c = 'y'; break;
+                case 'ç': c = 'c'; break;
+                case 'œ': sb.append("oe"); continue;
+                case 'æ': sb.append("ae"); continue;
+                default: break;
+            }
+            if (Character.getType(c) == Character.NON_SPACING_MARK) continue;
+            sb.append(c);
+        }
+        return sb.toString();
     }
 
     /** Hasta 3 sugerencias estilo Gboard: lo escrito, corrección/completado. */
@@ -255,6 +273,19 @@ final class Brain {
         for (String[] p : fr) ES_FR.put(p[0], p[1]);
     }
 
+    static {
+        // v6: miles de entradas generadas por morfología (Lexicon).
+        for (Map.Entry<String, String> e : Lexicon.translateEsEn().entrySet())
+            ES_EN.putIfAbsent(e.getKey(), e.getValue());
+        for (Map.Entry<String, String> e : Lexicon.translateEsPt().entrySet())
+            ES_PT.putIfAbsent(e.getKey(), e.getValue());
+        for (Map.Entry<String, String> e : Lexicon.translateEsFr().entrySet())
+            ES_FR.putIfAbsent(e.getKey(), e.getValue());
+    }
+    static int translateCountEsEn() { return ES_EN.size(); }
+    static int translateCountEsPt() { return ES_PT.size(); }
+    static int translateCountEsFr() { return ES_FR.size(); }
+
     // Idiomas del selector local y pares con diccionario real.
     static final String[] LANG_CODES = {"es", "en", "pt", "fr"};
     static final String[] LANG_NAMES = {"Español", "Inglés", "Portugués", "Francés"};
@@ -269,7 +300,8 @@ final class Brain {
     static boolean isSupportedPair(String src, String dst) {
         if (src == null || dst == null) return false;
         return ("es".equals(src) && ("en".equals(dst) || "pt".equals(dst) || "fr".equals(dst)))
-                || ("en".equals(src) && "es".equals(dst));
+                || (("en".equals(src) || "pt".equals(src) || "fr".equals(src))
+                    && "es".equals(dst));
     }
 
     static boolean isSupportedPair(String pair) {
@@ -286,8 +318,7 @@ final class Brain {
     static String normalizePair(String src, String dst) {
         if (isSupportedPair(src, dst)) return src + "-" + dst;
         if ("es".equals(src)) return "es-en";
-        if ("en".equals(src)) return "en-es";
-        if ("pt".equals(src) || "fr".equals(src)) return "es-" + src;
+        if ("en".equals(src) || "pt".equals(src) || "fr".equals(src)) return src + "-es";
         if ("pt".equals(dst) || "fr".equals(dst) || "en".equals(dst)) return "es-" + dst;
         return "es-en";
     }
@@ -312,15 +343,17 @@ final class Brain {
         switch (pair) {
             case "en-es": dict = ES_EN; reverse = true; break;
             case "es-pt": dict = ES_PT; break;
+            case "pt-es": dict = ES_PT; reverse = true; break;
             case "es-fr": dict = ES_FR; break;
+            case "fr-es": dict = ES_FR; reverse = true; break;
             default: dict = ES_EN;
         }
         String clean = text.trim().toLowerCase(Locale.ROOT)
                 .replaceAll("[¿?¡!.,;:()\"]", " ").replaceAll("\\s+", " ").trim();
         if (!reverse && dict.containsKey(clean)) return capitalizeLike(text, dict.get(clean));
         if (reverse) {
-            for (Map.Entry<String, String> e : dict.entrySet())
-                if (e.getValue().equals(clean)) return capitalizeLike(text, e.getKey());
+            String hit = reverseLookup(dict, clean);
+            if (hit != null) return capitalizeLike(text, hit);
         }
         String[] words = clean.split("\\s+");
         List<String> out = new ArrayList<>();
@@ -338,10 +371,17 @@ final class Brain {
         return capitalizeLike(text, String.join(" ", out));
     }
 
+    private static final Map<Map<String, String>, Map<String, String>> REVERSE_CACHE =
+            new java.util.IdentityHashMap<>();
     private static String reverseLookup(Map<String, String> dict, String value) {
-        for (Map.Entry<String, String> e : dict.entrySet())
-            if (e.getValue().equals(value)) return e.getKey();
-        return null;
+        Map<String, String> rev = REVERSE_CACHE.get(dict);
+        if (rev == null) {
+            rev = new HashMap<>();
+            for (Map.Entry<String, String> e : dict.entrySet())
+                rev.putIfAbsent(e.getValue(), e.getKey());
+            REVERSE_CACHE.put(dict, rev);
+        }
+        return rev.get(value);
     }
 
     private static String capitalizeLike(String original, String result) {

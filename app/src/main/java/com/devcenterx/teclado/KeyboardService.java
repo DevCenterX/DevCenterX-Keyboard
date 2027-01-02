@@ -41,12 +41,14 @@ import java.util.List;
 import java.util.Locale;
 
 /**
- * Teclado DevCenterX v5: Matrix verde translúcido igual a la captura de referencia,
- * iconos vectoriales propios, todo local y sin permiso INTERNET.
+ * Teclado DevCenterX v6: Matrix verde translúcido igual a la captura de
+ * referencia, iconos Phosphor, placer al escribir (tecla que se hunde,
+ * háptica fina, estela luminosa), aprendizaje adaptativo local y sin
+ * permiso INTERNET. Nada pesado en el hilo principal al teclear.
  */
 public class KeyboardService extends InputMethodService {
     private enum Layout { LETTERS, SYMBOLS, EMOJI, CLIPBOARD, MENU, CURSOR, GIF, STICKER, THEME }
-    private enum Field { NORMAL, URL, EMAIL, NUMERIC, PHONE }
+    private enum Field { NORMAL, URL, EMAIL, NUMERIC, PHONE, DATE }
     private Layout layout = Layout.LETTERS;
     private Field field = Field.NORMAL;
     private Theme theme;
@@ -86,6 +88,12 @@ public class KeyboardService extends InputMethodService {
     private final StringBuilder currentWord = new StringBuilder();
     private final StringBuilder translateBuffer = new StringBuilder();
     private String previousWord = "";
+    private String prevPrevWord = "";
+    // Deshacer autocorrección con un backspace justo después del espacio.
+    private String lastFixOriginal = "", lastFixCorrected = "";
+    // Portapapeles inteligente: copia fresca sugerida en la barra.
+    private String freshClip = ""; private long freshClipTime;
+    private boolean sentenceDeleted;
     private SpeechRecognizer recognizer;
     private boolean listening;
     private int voiceUi; // 0 normal, 1 barra Habla ahora, 2 píldora flotante (video 2)
@@ -103,6 +111,14 @@ public class KeyboardService extends InputMethodService {
     private String lastPanelKey = "";
     private float currentPanelRatio = 1f;
     private Runnable deleteRepeat;
+    // v6: incógnito del campo (IME_FLAG_NO_PERSONALIZED_LEARNING), aprendizaje
+    // adaptativo, pila de deshacer y frase en curso para entrenar.
+    private boolean noPersonalized;
+    private String pendingFixOriginal = "", pendingFixCorrected = "";
+    private String lastGlideWord = ""; private long lastGlideTime;
+    private final java.util.ArrayDeque<String[]> undoStack = new java.util.ArrayDeque<>();
+    private final java.util.List<String> phraseWords = new ArrayList<>();
+    private String lastSuggestionShown = "";
 
     private static final String[][] EMOJI_CATS = {
         {"Recientes", ""},
@@ -123,9 +139,11 @@ public class KeyboardService extends InputMethodService {
 
     @Override public void onCreate() {
         super.onCreate();
+        Store.warmUp(); // diccionarios en segundo plano: teclear nunca espera
         clipboard = (ClipboardManager) getSystemService(Context.CLIPBOARD_SERVICE);
         if (clipboard != null) clipboard.addPrimaryClipChangedListener(() -> {
-            if (!Store.bool(this, "clipboard_on", true) || passwordField) return;
+            if (!Store.bool(this, "clipboard_on", true) || passwordField
+                    || Store.incognito(this) || noPersonalized) return;
             try {
                 ClipData clip = clipboard.getPrimaryClip();
                 if (clip == null || clip.getItemCount() == 0) return;
@@ -134,7 +152,15 @@ public class KeyboardService extends InputMethodService {
                         && clip.getDescription().getExtras().getBoolean("android.content.extra.IS_SENSITIVE"))
                     return;
                 CharSequence t = clip.getItemAt(0).coerceToText(this);
-                if (t != null) Store.addClip(this, t.toString());
+                if (t != null) {
+                    Store.addClip(this, t.toString());
+                    String tx = t.toString().trim();
+                    if (!tx.isEmpty() && tx.length() <= 500 && !Store.isSensitiveClip(tx)) {
+                        freshClip = tx; freshClipTime = System.currentTimeMillis();
+                        if (root != null && layout == Layout.LETTERS
+                                && currentWord.length() == 0) buildToolbar();
+                    }
+                }
             } catch (Exception ignored) { }
         });
     }
@@ -144,19 +170,22 @@ public class KeyboardService extends InputMethodService {
         root = new MatrixLayout(this, theme);
         root.setOrientation(LinearLayout.VERTICAL);
         root.setWeightSum(681f);
-        String h = Store.prefs(this).getString("kb_height", "normal");
-        root.heightFactor = "small".equals(h) ? 0.92f : "large".equals(h) ? 1.08f : 1f;
+        root.heightFactor = heightFactorOf(Store.prefs(this).getString("kb_height", "normal"));
         String one = Store.prefs(this).getString("one_hand", "off");
         float density = getResources().getDisplayMetrics().density;
         int side = Math.round(getResources().getDisplayMetrics().widthPixels * 0.15f);
         int floatSide = Store.bool(this, "floating", false) ? dp(26) : 0;
         // Abajo siempre aire sobre la barra de gestos: la fila inferior
         // completa, sin cortarse ni raya cruzando el espacio (captura v4).
-        int padL = ("right".equals(one) ? side : 0) + floatSide;
-        int padR = ("left".equals(one) ? side : 0) + floatSide;
+        // v6.1 pantallas grandes (plegable abierto/tableta): contenido
+        // centrado con ancho máximo, teclas de tamaño familiar.
+        int centerSide = Math.round(Geometry.sideMarginDp(
+                getResources().getDisplayMetrics().widthPixels / density) * density);
+        int padL = ("right".equals(one) ? side : 0) + floatSide + centerSide;
+        int padR = ("left".equals(one) ? side : 0) + floatSide + centerSide;
         int floatPad = Store.bool(this, "floating", false) ? dp(10) : 0;
         // Franja inferior del sistema (chevrones/gestos/cambiar teclado)
-        // integrada como Gboard: en algunos teléfonos esa franja mide
+        // integrada como Gboard: en teléfonos con franja del sistema alta esa franja mide
         // ~110px (42dp), pero el inset que reporta Android es menor, y por
         // eso en v4.3 los iconos del sistema se encimaban en ?123 y el
         // enter. Se reserva SIEMPRE el alto familiar completo (mínimo
@@ -177,7 +206,10 @@ public class KeyboardService extends InputMethodService {
             int nav = Build.VERSION.SDK_INT >= 30
                     ? insets.getInsets(android.view.WindowInsets.Type.navigationBars()).bottom
                     : insets.getSystemWindowInsetBottom();
-            int reserve = Math.max(nav + dp(4), dp(44));
+            // Reserva real: si el sistema reporta la franja, esa misma;
+            // si no reporta nada, el mínimo familiar de 44dp. Sin doble
+            // reserva que aplaste cabecera ni teclas (traductor v6).
+            int reserve = nav > 0 ? nav + dp(2) : dp(44);
             if (root.bottomInset != reserve) {
                 root.bottomInset = reserve;
                 root.setPadding(padL, 0, padR, reserve + floatPad);
@@ -202,7 +234,7 @@ public class KeyboardService extends InputMethodService {
         root.addView(contentBox, new LinearLayout.LayoutParams(-1, 0, 559f));
         keysBox = new LinearLayout(this);
         keysBox.setOrientation(LinearLayout.VERTICAL);
-        int sidePad = Math.round(getResources().getDisplayMetrics().widthPixels * 0.0065f);
+        int sidePad = Math.round(Geometry.contentWidthDp(getResources().getDisplayMetrics().widthPixels / density) * density * 0.0065f);
         keysBox.setPadding(sidePad, 0, sidePad, 0);
         contentBox.addView(keysBox, new FrameLayout.LayoutParams(-1, -1));
         panelBox = new LinearLayout(this);
@@ -216,9 +248,18 @@ public class KeyboardService extends InputMethodService {
     @Override public void onStartInputView(EditorInfo info, boolean restarting) {
         super.onStartInputView(info, restarting);
         passwordField = isPassword(info);
+        noPersonalized = info != null
+                && (info.imeOptions & 0x01000000) != 0; // IME_FLAG_NO_PERSONALIZED_LEARNING
         field = fieldOf(info);
         currentWord.setLength(0);
-        previousWord = "";
+        previousWord = ""; prevPrevWord = "";
+        lastFixOriginal = ""; lastFixCorrected = "";
+        try {
+            java.util.List<Store.Clip> cs = Store.clips(this);
+            if (!cs.isEmpty() && System.currentTimeMillis() - cs.get(0).time < 30 * 60 * 1000L) {
+                freshClip = cs.get(0).text; freshClipTime = cs.get(0).time;
+            }
+        } catch (Exception ignored) { }
         translateMode = false;
         clipEditMode = false;
         clipSelectMode = false;
@@ -230,7 +271,8 @@ public class KeyboardService extends InputMethodService {
         translateBuffer.setLength(0);
         emojiSearch = false;
         symbolPage = 0;
-        layout = (field == Field.NUMERIC || field == Field.PHONE) ? Layout.SYMBOLS : Layout.LETTERS;
+        layout = (field == Field.NUMERIC || field == Field.PHONE || field == Field.DATE)
+                ? Layout.SYMBOLS : Layout.LETTERS;
         capsLock = false;
         shift = false;
         if (Store.bool(this, "autocap", true) && !passwordField && field == Field.NORMAL) {
@@ -253,8 +295,8 @@ public class KeyboardService extends InputMethodService {
         int cls = info.inputType & InputType.TYPE_MASK_CLASS;
         int var = info.inputType & InputType.TYPE_MASK_VARIATION;
         if (cls == InputType.TYPE_CLASS_PHONE) return Field.PHONE;
-        if (cls == InputType.TYPE_CLASS_NUMBER || cls == InputType.TYPE_CLASS_DATETIME)
-            return Field.NUMERIC;
+        if (cls == InputType.TYPE_CLASS_DATETIME) return Field.DATE;
+        if (cls == InputType.TYPE_CLASS_NUMBER) return Field.NUMERIC;
         if (var == InputType.TYPE_TEXT_VARIATION_URI
                 || var == InputType.TYPE_TEXT_VARIATION_WEB_EDIT_TEXT) return Field.URL;
         if (var == InputType.TYPE_TEXT_VARIATION_EMAIL_ADDRESS
@@ -302,12 +344,100 @@ public class KeyboardService extends InputMethodService {
 
     private String kbLang() {
         String l = Store.prefs(this).getString("kb_lang", "es");
-        return "en".equals(l) ? "en" : "es";
+        return "en".equals(l) || "pt".equals(l) || "fr".equals(l) ? l : "es";
     }
     private void setKbLang(String l) {
-        Store.prefs(this).edit().putString("kb_lang", "en".equals(l) ? "en" : "es").apply();
+        String v = "en".equals(l) || "pt".equals(l) || "fr".equals(l) ? l : "es";
+        Store.prefs(this).edit().putString("kb_lang", v).apply();
+    }
+    private String nextLang() {
+        switch (kbLang()) {
+            case "es": return "en";
+            case "en": return "pt";
+            case "pt": return "fr";
+            default: return "es";
+        }
+    }
+    private String langLabel() {
+        switch (kbLang()) {
+            case "en": return "English";
+            case "pt": return "Português";
+            case "fr": return "Français";
+            default: return "Español";
+        }
+    }
+    private float heightFactorOf(String h) {
+        if ("xsmall".equals(h)) return 0.85f;
+        if ("small".equals(h)) return 0.92f;
+        if ("large".equals(h)) return 1.08f;
+        if ("xlarge".equals(h)) return 1.16f;
+        return 1f;
+    }
+    private boolean incognitoActive() {
+        return Store.incognito(this) || noPersonalized;
+    }
+    private boolean canLearn() {
+        return Store.learningAllowed(this, passwordField, noPersonalized)
+                && field == Field.NORMAL;
     }
     private boolean floating() { return Store.bool(this, "floating", false); }
+
+    /** Inteligencia solo en texto normal: nunca contraseña/URL/email/números. */
+    private boolean smartAllowed() {
+        return !passwordField && field == Field.NORMAL && !translateMode;
+    }
+    private void learnWord(String word, boolean properName) {
+        if (passwordField || incognitoActive() || !Store.bool(this, "learn_on", true)) return;
+        if (!smartAllowed() && !translateMode) return;
+        try {
+            Learn.Model m = Store.model(this);
+            long now = System.currentTimeMillis();
+            m.learnWord(word, properName, now);
+            m.learnContext(prevPrevWord, previousWord, word, now);
+            phraseWords.add(word.toLowerCase(Locale.ROOT));
+            while (phraseWords.size() > 6) phraseWords.remove(0);
+            if (phraseWords.size() >= 3)
+                m.learnPhrase(String.join(" ",
+                        phraseWords.subList(phraseWords.size() - 3, phraseWords.size())), now);
+            Store.saveModel(this); // segundo plano con debounce
+        } catch (Exception ignored) { }
+    }
+    private void recordCorrection(String original, String fix, boolean accepted) {
+        if (passwordField || incognitoActive() || !Store.bool(this, "learn_on", true)) return;
+        try {
+            Store.model(this).recordCorrection(original, fix, accepted,
+                    System.currentTimeMillis());
+            Store.saveModel(this);
+        } catch (Exception ignored) { }
+    }
+    private void advanceContext(String word) {
+        prevPrevWord = previousWord;
+        previousWord = word;
+    }
+    /** Autocorrección v5.1 con contexto; null si no hay certeza o no aplica. */
+    private String smartFix(String word) {
+        if (!Store.bool(this, "autocorrect", true)) return null;
+        if (!translateMode && !smartAllowed()) return null;
+        if (passwordField) return null;
+        // Token con @, /, ., dígitos o _ = URL/email/código: no tocar.
+        InputConnection ic = getCurrentInputConnection();
+        if (ic != null && !translateMode) {
+            CharSequence before = ic.getTextBeforeCursor(40, 0);
+            if (before != null) {
+                String b = before.toString();
+                int sp = Math.max(b.lastIndexOf(' '), b.lastIndexOf('\n'));
+                String token = b.substring(sp + 1);
+                if (token.contains("@") || token.contains("/") || token.contains("\\")
+                        || token.contains("_") || token.matches(".*\\d.*")
+                        || token.contains(".") && token.length() > word.length())
+                    return null;
+            }
+        }
+        boolean sentenceStart = prevPrevWord.isEmpty() && previousWord.isEmpty();
+        String level = Store.prefs(this).getString("autocorrect_level", "normal");
+        return Smart.autocorrectV6(word, kbLang(), previousWord, sentenceStart,
+                Store.model(this), level);
+    }
 
     // ---------------- Barra superior fija (132/681 del alto) ----------------
     // Reposo: 5 iconos como captura. Escribiendo: cuadrícula + 3 sugerencias
@@ -324,10 +454,20 @@ public class KeyboardService extends InputMethodService {
         if (translateMode && (layout == Layout.LETTERS || layout == Layout.SYMBOLS))
             updateTranslateTexts();
         boolean typing = currentWord.length() > 0;
-        boolean hasNext = !previousWord.isEmpty() && Brain.NEXT.containsKey(Brain.norm(previousWord));
+        boolean predictOn = Store.bool(this, "prediction", true);
+        boolean hasNext = predictOn && !previousWord.isEmpty();
         boolean showSuggest = !passwordField && !listening && !emojiSearch
                 && layout == Layout.LETTERS && Store.bool(this, "suggestions", true)
+                && (smartAllowed() || translateMode)
                 && (typing || hasNext);
+        boolean showFreshClip = !showSuggest && !typing && smartAllowed()
+                && layout == Layout.LETTERS && !listening && !emojiSearch
+                && Store.bool(this, "clipboard_on", true)
+                && !freshClip.isEmpty()
+                && System.currentTimeMillis() - freshClipTime < 30 * 60 * 1000L
+                && (Store.isUrlClip(freshClip) || Store.isEmailClip(freshClip)
+                    || Store.isPhoneClip(freshClip) || Store.isLocationClip(freshClip)
+                    || freshClip.length() <= 60);
         // Cuadrícula siempre en su sitio; en el menú es X para cerrar (video).
         boolean inMenu = layout == Layout.MENU || layout == Layout.GIF
                 || layout == Layout.STICKER || layout == Layout.THEME;
@@ -359,9 +499,7 @@ public class KeyboardService extends InputMethodService {
             LinearLayout results = new LinearLayout(this);
             results.setOrientation(LinearLayout.HORIZONTAL);
             results.setGravity(Gravity.CENTER);
-            String found = "";
-            for (java.util.Map.Entry<String, String> e : EMOJI_NAMES.entrySet())
-                if (e.getKey().startsWith(Brain.norm(q)) && !q.isEmpty()) found += e.getValue() + " ";
+            String found = Lexicon.emojiSearch(q);
             if (found.trim().isEmpty()) {
                 results.addView(toolbarText(q.isEmpty() ? "Busca emoji: risa, amor, fuego…"
                         : "Sin resultados para «" + q + "»", 1f));
@@ -384,18 +522,21 @@ public class KeyboardService extends InputMethodService {
                 }
             }
             toolbarBox.addView(results, new LinearLayout.LayoutParams(0, -1, 3f));
-        } else if (passwordField && !translateMode) {
+        } else if ((passwordField || incognitoActive()) && !translateMode
+                && currentWord.length() == 0) {
             LinearLayout box = new LinearLayout(this);
             box.setGravity(Gravity.CENTER);
             Icons.IconView lock = new Icons.IconView(this, Icons.Kind.LOCK, theme.iconMuted);
             box.addView(lock, new LinearLayout.LayoutParams(dp(20), dp(20)));
-            box.addView(toolbarText(" Campo seguro", 0f));
+            box.addView(toolbarText(passwordField ? " Campo seguro"
+                    : " Incógnito · no aprende", 0f));
             toolbarBox.addView(box, new LinearLayout.LayoutParams(0, -1, 3f));
         } else if (showSuggest) {
             String srcLang = translateMode ? translatePair().split("-")[0] : kbLang();
-            List<String> s = "en".equals(srcLang)
-                    ? Brain.suggestEn(currentWord.toString(), Store.learned(this))
-                    : Brain.suggest(currentWord.toString(), Store.learned(this), previousWord);
+            List<String> s = Smart.suggestV6(currentWord.toString(), srcLang,
+                    Store.model(this), previousWord, prevPrevWord,
+                    Store.bool(this, "prediction", true),
+                    Store.bool(this, "emoji_suggest", true));
             for (int i = 0; i < 3; i++) {
                 if (i > 0) {
                     View sep = new View(this);
@@ -413,6 +554,16 @@ public class KeyboardService extends InputMethodService {
                 b.setBackground(theme.keyBg(0x00000000, theme.chipActive, 14, this));
                 b.setContentDescription(word.isEmpty() ? "" : "Sugerencia: " + word);
                 b.setLayoutParams(new LinearLayout.LayoutParams(0, -1, 1f));
+                // Micro-animación sutil al aparecer la sugerencia central:
+                // escala 0,96→1 en 90 ms, sin mover ninguna posición.
+                if (i == 1 && !word.isEmpty() && !word.equals(lastSuggestionShown)
+                        && feelOn()) {
+                    b.setScaleX(0.96f); b.setScaleY(0.96f); b.setAlpha(0.6f);
+                    b.animate().scaleX(1f).scaleY(1f).alpha(1f).setDuration(90)
+                            .setInterpolator(new android.view.animation.DecelerateInterpolator())
+                            .start();
+                }
+                if (i == 1) lastSuggestionShown = word;
                 if (!word.isEmpty()) {
                     b.setOnClickListener(v -> { buzz(v); pickSuggestion(word); });
                     b.setOnLongClickListener(v -> {
@@ -425,6 +576,32 @@ public class KeyboardService extends InputMethodService {
                 }
                 toolbarBox.addView(b);
             }
+        } else if (showFreshClip) {
+            String kind = Store.isUrlClip(freshClip) ? "Pegar enlace"
+                    : Store.isEmailClip(freshClip) ? "Pegar correo"
+                    : Store.isPhoneClip(freshClip) ? "Pegar teléfono"
+                    : Store.isLocationClip(freshClip) ? "Pegar ubicación"
+                    : "Pegar: " + (freshClip.length() > 22
+                        ? freshClip.substring(0, 22) + "…" : freshClip);
+            Button chip = new Button(this);
+            chip.setText("📋 " + kind);
+            chip.setAllCaps(false);
+            chip.setTextSize(16);
+            chip.setTextColor(theme.onSurface);
+            chip.setBackground(theme.keyBg(theme.chipFill, theme.chipActive, 999, this));
+            chip.setContentDescription(kind + " del portapapeles");
+            LinearLayout.LayoutParams clp = new LinearLayout.LayoutParams(0, -1, 3f);
+            clp.setMargins(dp(6), dp(18), dp(6), dp(18));
+            chip.setLayoutParams(clp);
+            chip.setOnClickListener(v -> {
+                buzz(v);
+                InputConnection ic = getCurrentInputConnection();
+                if (ic != null) ic.commitText(freshClip, 1);
+                freshClip = "";
+                buildToolbar();
+            });
+            chip.setOnLongClickListener(v -> { buzz(v); freshClip = ""; buildToolbar(); return true; });
+            toolbarBox.addView(chip);
         } else {
             if (Store.bool(this, "toolbar_clipboard", true))
             toolbarBox.addView(toolIcon(Icons.Kind.CLIPBOARD, "Portapapeles",
@@ -560,10 +737,13 @@ public class KeyboardService extends InputMethodService {
         // v5: nada aplastado. El traductor SUMA su cabecera (176) al alto
         // normal y emojis/GIF/pegatinas crecen como Gboard; las teclas y
         // cada fila conservan siempre su alto real.
-        float headerW = translator ? 176f : 0f;
+        // Traductor v6: cabecera 240 (píldoras + campo de 2 líneas con
+        // aire, como Gboard) y barra 104; las filas conservan su alto
+        // exacto (559) y la ventana crece. Nada aplastado.
+        float headerW = translator ? 240f : 0f;
         boolean pill = voiceUi == 2 && !voiceMenu;
         toolbarBox.setVisibility(pill ? View.GONE : View.VISIBLE);
-        float toolbarW = pill ? 0f : 122f;
+        float toolbarW = pill ? 0f : translator ? 104f : 122f;
         float contentW = pill ? 681f : tallPanel ? 709f : 559f;
         float total = headerW + toolbarW + contentW;
         root.setWeightSum(total);
@@ -601,6 +781,16 @@ public class KeyboardService extends InputMethodService {
 
     private void render() {
         if (root == null) return;
+        try { renderInner(); }
+        catch (Exception e) {
+            // Ruta crítica protegida: si un panel falla, letras siempre.
+            try {
+                layout = Layout.LETTERS;
+                renderInner();
+            } catch (Exception ignored) { }
+        }
+    }
+    private void renderInner() {
         applyWeights();
         buildToolbar();
         letterViews.clear();
@@ -655,10 +845,25 @@ public class KeyboardService extends InputMethodService {
         if (currentWord.length() > 0) ic.deleteSurroundingText(currentWord.length(), 0);
         String out = (shift || capsLock) && currentWord.length() == 0
                 ? Character.toUpperCase(word.charAt(0)) + word.substring(1) : word;
+        boolean isEmoji = !word.isEmpty() && !Character.isLetterOrDigit(word.charAt(0));
         ic.commitText(out + " ", 1);
-        Store.learn(this, word);
-        previousWord = word;
+        pushUndo(out + " ", false);
+        if (isEmoji) {
+            if (canLearn()) {
+                Store.model(this).learnEmoji(previousWord, word, System.currentTimeMillis());
+                Store.saveModel(this);
+            }
+        } else {
+            // Sugerencia aceptada: sube su confianza.
+            if (canLearn() && currentWord.length() > 0
+                    && !currentWord.toString().equalsIgnoreCase(word))
+                recordCorrection(currentWord.toString(), word, true);
+            learnWord(word, Character.isUpperCase(word.charAt(0))
+                    && !previousWord.isEmpty());
+            advanceContext(word);
+        }
         currentWord.setLength(0);
+        lastFixOriginal = ""; lastFixCorrected = "";
         if (shift && !capsLock) shift = false;
         render();
     }
@@ -675,7 +880,7 @@ public class KeyboardService extends InputMethodService {
     private float unit() {
         float widthDp = getResources().getDisplayMetrics().widthPixels
                 / getResources().getDisplayMetrics().density;
-        return Math.max(0.85f, Math.min(1.15f, widthDp / 412f));
+        return Geometry.unit(widthDp);
     }
 
     private Button key(String label, float weight, int fill, int pressed, int textColor,
@@ -692,17 +897,52 @@ public class KeyboardService extends InputMethodService {
         b.setMinHeight(0);
         b.setTextSize(textSize * unit());
         LinearLayout.LayoutParams p = new LinearLayout.LayoutParams(0, -1, weight);
-        int mx = Math.round(getResources().getDisplayMetrics().widthPixels * 0.0065f);
-        int my = Math.round(getResources().getDisplayMetrics().widthPixels * 0.0086f);
+        int mx = Math.round(Geometry.contentWidthDp(getResources().getDisplayMetrics().widthPixels / getResources().getDisplayMetrics().density) * getResources().getDisplayMetrics().density * 0.0065f);
+        int my = Math.round(Geometry.contentWidthDp(getResources().getDisplayMetrics().widthPixels / getResources().getDisplayMetrics().density) * getResources().getDisplayMetrics().density * 0.0086f);
         p.setMargins(mx, my, mx, my);
         b.setLayoutParams(p);
         pressScale(b);
+        addPressFeel(b);
         return b;
+    }
+
+    private boolean feelOn() {
+        return !"off".equals(Store.prefs(this).getString("feel_level", "normal"));
+    }
+    private float feelScale() {
+        String f = Store.prefs(this).getString("feel_level", "normal");
+        return "suave".equals(f) ? 0.98f : 0.955f;
+    }
+    /**
+     * Placer al escribir: la tecla se hunde suave y regresa con muelle
+     * corto (90 ms). Solo escala visual: ninguna posición se mueve y el
+     * toque se registra al instante (sin esperar a la animación).
+     */
+    private void addPressFeel(View v) {
+        v.setOnTouchListener((view, e) -> {
+            if (!feelOn()) return false;
+            switch (e.getActionMasked()) {
+                case MotionEvent.ACTION_DOWN:
+                    view.animate().cancel();
+                    view.setScaleX(feelScale());
+                    view.setScaleY(feelScale());
+                    break;
+                case MotionEvent.ACTION_UP:
+                case MotionEvent.ACTION_CANCEL:
+                    view.animate().scaleX(1f).scaleY(1f).setDuration(110)
+                            .setInterpolator(new android.view.animation.OvershootInterpolator(1.6f))
+                            .start();
+                    break;
+                default: break;
+            }
+            return false; // el clic sigue su curso normal, sin lag
+        });
     }
 
     private Button letterKey(String letter) {
         String shown = (shift || capsLock) ? letter.toUpperCase(Locale.ROOT) : letter;
         Button b = key(shown, 1, theme.keyFill, theme.keyPressed, theme.onSurface, 26, 5);
+        b.setContentDescription("Tecla " + shown);
         b.setTag(letter);
         letterViews.put(b, letter);
         b.setOnClickListener(v -> { buzz(v); typeText(shown); });
@@ -720,8 +960,8 @@ public class KeyboardService extends InputMethodService {
         f.setClickable(true);
         f.setFocusable(true);
         LinearLayout.LayoutParams p = new LinearLayout.LayoutParams(0, -1, weight);
-        int mx = Math.round(getResources().getDisplayMetrics().widthPixels * 0.0065f);
-        int my = Math.round(getResources().getDisplayMetrics().widthPixels * 0.0086f);
+        int mx = Math.round(Geometry.contentWidthDp(getResources().getDisplayMetrics().widthPixels / getResources().getDisplayMetrics().density) * getResources().getDisplayMetrics().density * 0.0065f);
+        int my = Math.round(Geometry.contentWidthDp(getResources().getDisplayMetrics().widthPixels / getResources().getDisplayMetrics().density) * getResources().getDisplayMetrics().density * 0.0086f);
         p.setMargins(mx, my, mx, my);
         f.setLayoutParams(p);
         Icons.IconView icon = new Icons.IconView(this, kind, iconColor);
@@ -729,6 +969,7 @@ public class KeyboardService extends InputMethodService {
         int iconSize = Math.round(dp(30) * unit());
         f.addView(icon, new FrameLayout.LayoutParams(iconSize, iconSize, Gravity.CENTER));
         pressScale(f);
+        addPressFeel(f);
         f.setOnClickListener(v -> { buzz(v); action.run(); });
         return f;
     }
@@ -741,7 +982,17 @@ public class KeyboardService extends InputMethodService {
             case "o": return "óòöôõō";
             case "u": return "úùüûū";
             case "n": return "ñń";
-            case "c": return "çć";
+            case "c": return "çćĉċč";
+            case "s": return "ßśŝşš";
+            case "z": return "źżž";
+            case "l": return "łĺľ";
+            case "r": return "ŕř";
+            case "g": return "ğĝġģ";
+            case "h": return "ĥħ";
+            case "j": return "ĵ";
+            case "t": return "ţťŧ";
+            case "d": return "ďđð";
+            case "m": return "µ";
             case "y": return "ýÿ";
             default: return null;
         }
@@ -754,10 +1005,16 @@ public class KeyboardService extends InputMethodService {
         box.setPadding(dp(6), dp(6), dp(6), dp(6));
         PopupWindow pop = new PopupWindow(box, -2, -2, true);
         pop.setElevation(dp(8));
-        for (char ch : variants.toCharArray()) {
-            String s = String.valueOf((shift || capsLock) ? Character.toUpperCase(ch) : ch);
-            Button b = key(s, 1, theme.keyFill, theme.keyPressed, theme.onSurface, 20, 10);
-            b.setLayoutParams(new LinearLayout.LayoutParams(dp(46), dp(52)));
+        String[] tokens = variants.contains(" ") ? variants.split(" ")
+                : variants.chars().mapToObj(c -> String.valueOf((char) c))
+                        .toArray(String[]::new);
+        for (String tok : tokens) {
+            String s = tok.length() == 1 && (shift || capsLock)
+                    ? tok.toUpperCase(Locale.ROOT) : tok;
+            Button b = key(s, 1, theme.keyFill, theme.keyPressed, theme.onSurface,
+                    s.length() > 1 ? 15 : 20, 10);
+            b.setLayoutParams(new LinearLayout.LayoutParams(
+                    s.length() > 1 ? dp(64) : dp(46), dp(52)));
             b.setOnClickListener(v -> { typeText(s); pop.dismiss(); });
             box.addView(b);
         }
@@ -780,18 +1037,26 @@ public class KeyboardService extends InputMethodService {
             }
             keysBox.addView(r);
         }
-        addLetterRow("qwertyuiop");
-        if ("en".equals(kbLang())) {
-            LinearLayout rEn = row();
-            View spL = new View(this);
-            spL.setLayoutParams(new LinearLayout.LayoutParams(0, -1, 0.5f));
-            rEn.addView(spL);
-            for (char ch : "asdfghjkl".toCharArray()) rEn.addView(letterKey(String.valueOf(ch)));
-            View spR = new View(this);
-            spR.setLayoutParams(new LinearLayout.LayoutParams(0, -1, 0.5f));
-            rEn.addView(spR);
-            keysBox.addView(rEn);
-        } else addLetterRow("asdfghjklñ");
+        String lang = kbLang();
+        if ("fr".equals(lang)) {
+            // AZERTY básico francés, mismas medidas que ES/EN.
+            addLetterRow("azertyuiop");
+            addLetterRow("qsdfghjklm");
+        } else {
+            addLetterRow("qwertyuiop");
+            if ("en".equals(lang)) {
+                LinearLayout rEn = row();
+                View spL = new View(this);
+                spL.setLayoutParams(new LinearLayout.LayoutParams(0, -1, 0.5f));
+                rEn.addView(spL);
+                for (char ch : "asdfghjkl".toCharArray()) rEn.addView(letterKey(String.valueOf(ch)));
+                View spR = new View(this);
+                spR.setLayoutParams(new LinearLayout.LayoutParams(0, -1, 0.5f));
+                rEn.addView(spR);
+                keysBox.addView(rEn);
+            } else if ("pt".equals(lang)) addLetterRow("asdfghjklç");
+            else addLetterRow("asdfghjklñ");
+        }
         LinearLayout r3 = row();
         boolean upper = shift || capsLock;
         r3.addView(iconKey(capsLock ? Icons.Kind.CAPS
@@ -808,7 +1073,8 @@ public class KeyboardService extends InputMethodService {
                     lastShiftTap = now;
                     render();
                 }));
-        for (char ch : "zxcvbnm".toCharArray()) r3.addView(letterKey(String.valueOf(ch)));
+        for (char ch : ("fr".equals(lang) ? "wxcvbn" : "zxcvbnm").toCharArray())
+            r3.addView(letterKey(String.valueOf(ch)));
         r3.addView(deleteKey(1.36f));
         keysBox.addView(r3);
         keysBox.addView(bottomRow(false));
@@ -853,6 +1119,8 @@ public class KeyboardService extends InputMethodService {
     private void buildNumeric() {
         String[][] rows = field == Field.PHONE
                 ? new String[][]{{"1", "2", "3"}, {"4", "5", "6"}, {"7", "8", "9"}, {"*", "0", "#"}}
+                : field == Field.DATE
+                ? new String[][]{{"1", "2", "3"}, {"4", "5", "6"}, {"7", "8", "9"}, {"/", "0", "-"}}
                 : new String[][]{{"1", "2", "3"}, {"4", "5", "6"}, {"7", "8", "9"}, {".", "0", "-"}};
         String[] sub = {"", "ABC", "DEF", "GHI", "JKL", "MNO", "PQRS", "TUV", "WXYZ", "", "+", ""};
         int idx = 0;
@@ -883,7 +1151,7 @@ public class KeyboardService extends InputMethodService {
         mode.setContentDescription(symbols ? "Volver a letras" : "Símbolos y números");
         mode.setOnClickListener(v -> {
             buzz(v);
-            if (field == Field.NUMERIC || field == Field.PHONE) {
+            if (field == Field.NUMERIC || field == Field.PHONE || field == Field.DATE) {
                 field = Field.NORMAL; layout = Layout.LETTERS;
             } else layout = symbols ? Layout.LETTERS : Layout.SYMBOLS;
             render();
@@ -915,6 +1183,7 @@ public class KeyboardService extends InputMethodService {
         }
 
         FrameLayout emojiKey = symbols && field != Field.NUMERIC && field != Field.PHONE
+                && field != Field.DATE
                 ? null : iconKey(Icons.Kind.EMOJI, 0.87f, theme.keySpecial,
                 theme.keySpecialPressed, theme.iconTint, "Emojis y kaomoji",
                 () -> { emojiSearch = false; layout = Layout.EMOJI; render(); });
@@ -925,7 +1194,7 @@ public class KeyboardService extends InputMethodService {
             r.addView(emojiKey);
         }
 
-        Button space = key("en".equals(kbLang()) ? "English" : "Español", 3.85f, theme.keyFill, theme.keyPressed,
+        Button space = key(langLabel(), 3.85f, theme.keyFill, theme.keyPressed,
                 theme.onSurfaceVariant, 19, 6);
         space.setContentDescription("Espacio. Desliza para mover el cursor, toque largo para cambiar teclado");
         final float[] downX = {0};
@@ -944,14 +1213,26 @@ public class KeyboardService extends InputMethodService {
             return false;
         });
         space.setOnClickListener(v -> { if (!swiped[0]) { buzz(v); onSpace(); } });
-        space.setOnLongClickListener(v -> { buzz(v); nextKeyboard(); return true; });
+        space.setOnLongClickListener(v -> {
+            buzz(v);
+            setKbLang(nextLang());
+            toast(langLabel());
+            render();
+            return true;
+        });
         r.addView(space);
 
         Button dot = key(".", 0.87f, theme.keySpecial, theme.keySpecialPressed,
                 theme.onSurface, 21, 6);
         dot.setContentDescription("Punto, toque largo para más signos");
         dot.setOnClickListener(v -> { buzz(v); typeText("."); });
-        dot.setOnLongClickListener(v -> { buzz(v); showAccents(v, ".,;:!?¿¡-—_()\"'"); return true; });
+        dot.setOnLongClickListener(v -> {
+            buzz(v);
+            if (field == Field.EMAIL || field == Field.URL)
+                showAccents(v, ".com .mx .org .net .io .dev");
+            else showAccents(v, ".,;:!?¿¡-—_()\"'");
+            return true;
+        });
         r.addView(dot);
 
         EditorInfo info = getCurrentInputEditorInfo();
@@ -981,6 +1262,7 @@ public class KeyboardService extends InputMethodService {
         deleteView = f;
         f.setOnTouchListener((v, e) -> {
             if (e.getAction() == MotionEvent.ACTION_DOWN) {
+                if (feelOn()) { v.setScaleX(feelScale()); v.setScaleY(feelScale()); }
                 deleteRepeated = false;
                 deleteRepeat = new Runnable() {
                     @Override public void run() {
@@ -992,6 +1274,9 @@ public class KeyboardService extends InputMethodService {
                 handler.postDelayed(deleteRepeat, 420);
             } else if (e.getAction() == MotionEvent.ACTION_UP
                     || e.getAction() == MotionEvent.ACTION_CANCEL) {
+                if (feelOn()) v.animate().scaleX(1f).scaleY(1f).setDuration(110)
+                        .setInterpolator(new android.view.animation.OvershootInterpolator(1.6f))
+                        .start();
                 stopDeleteRepeat();
             }
             return false;
@@ -1006,6 +1291,7 @@ public class KeyboardService extends InputMethodService {
     /** Burbuja de tecla presionada (video): encima del dedo, sin mover layout. */
     private void showKeyPopup(String letter) {
         if (letter == null || layout != Layout.LETTERS) return;
+        if (!Store.bool(this, "key_popup", true)) return;
         String shown = (shift || capsLock) ? letter.toUpperCase(Locale.ROOT) : letter;
         if (shown.equals(popupLetter) && keyPopup != null && keyPopup.isShowing()) return;
         popupLetter = shown;
@@ -1020,6 +1306,12 @@ public class KeyboardService extends InputMethodService {
         }
         keyPopupText.setText(shown);
         keyPopupText.setTextColor(theme.onSurface);
+        if (feelOn()) {
+            keyPopupText.setScaleX(0.85f); keyPopupText.setScaleY(0.85f);
+            keyPopupText.animate().scaleX(1f).scaleY(1f).setDuration(80)
+                    .setInterpolator(new android.view.animation.OvershootInterpolator(2f))
+                    .start();
+        }
         View anchor = null;
         for (java.util.Map.Entry<View, String> e : letterViews.entrySet())
             if (e.getValue().equals(letter) && e.getKey().isShown()) anchor = e.getKey();
@@ -1043,7 +1335,7 @@ public class KeyboardService extends InputMethodService {
         switch (e.getActionMasked()) {
             case MotionEvent.ACTION_DOWN:
                 touchDownX = e.getX(); touchDownY = e.getY(); lastDeleteX = e.getX();
-                gliding = false; deleteSwiping = false;
+                gliding = false; deleteSwiping = false; sentenceDeleted = false;
                 glidePath.setLength(0);
                 glideStartLetter = letterAt(e.getX(), e.getY());
                 touchOnDelete = (layout == Layout.LETTERS || layout == Layout.SYMBOLS)
@@ -1061,7 +1353,19 @@ public class KeyboardService extends InputMethodService {
                     return true;
                 }
                 if (deleteSwiping) {
-                    if (lastDeleteX - e.getX() > dp(44)) { deleteWord(); lastDeleteX = e.getX(); }
+                    // Deslizar hasta casi el borde izquierdo: borrar la frase.
+                    if (!sentenceDeleted && e.getX() < dp(28)) {
+                        sentenceDeleted = true;
+                        InputConnection ic = getCurrentInputConnection();
+                        if (ic != null && !translateMode) {
+                            CharSequence b = ic.getTextBeforeCursor(400, 0);
+                            int n = Smart.smartSentenceDelete(b == null ? "" : b.toString());
+                            if (n > 0) { buzz(root); ic.deleteSurroundingText(n, 0); }
+                            currentWord.setLength(0); buildToolbar();
+                        }
+                    } else if (lastDeleteX - e.getX() > dp(44)) {
+                        deleteWord(); lastDeleteX = e.getX();
+                    }
                     return true;
                 }
                 if (glideStartLetter != null && layout == Layout.LETTERS
@@ -1128,7 +1432,8 @@ public class KeyboardService extends InputMethodService {
     }
 
     private void commitGlide() {
-        String word = Brain.glide(glidePath.toString(), Store.learned(this));
+        String word = Smart.glideV6(glidePath.toString(), kbLang(),
+                Store.model(this), previousWord);
         glidePath.setLength(0);
         if (word == null) { toast("No reconocí el trazo, inténtalo otra vez"); return; }
         if (translateMode) {
@@ -1136,7 +1441,7 @@ public class KeyboardService extends InputMethodService {
                     && translateBuffer.charAt(translateBuffer.length() - 1) != ' ')
                 translateBuffer.append(' ');
             translateBuffer.append(word).append(' ');
-            previousWord = word; currentWord.setLength(0);
+            advanceContext(word); currentWord.setLength(0);
             buildToolbar();
             return;
         }
@@ -1146,15 +1451,29 @@ public class KeyboardService extends InputMethodService {
         String out = (shift || capsLock)
                 ? Character.toUpperCase(word.charAt(0)) + word.substring(1) : word;
         ic.commitText(out + " ", 1);
-        Store.learn(this, word);
-        previousWord = word;
+        pushUndo(out + " ", false);
+        lastGlideWord = word; lastGlideTime = System.currentTimeMillis();
+        if (canLearn()) {
+            Store.model(this).learnGlide(word, true, System.currentTimeMillis());
+            Store.saveModel(this);
+        }
+        learnWord(word, false);
+        advanceContext(word);
         currentWord.setLength(0);
+        lastFixOriginal = ""; lastFixCorrected = "";
         if (shift && !capsLock) shift = false;
         render();
     }
 
     private void deleteWord() {
         buzz(root);
+        // Borrar justo tras un glide = rechazo: baja esa palabra.
+        if (!lastGlideWord.isEmpty()
+                && System.currentTimeMillis() - lastGlideTime < 4000 && canLearn()) {
+            Store.model(this).learnGlide(lastGlideWord, false, System.currentTimeMillis());
+            Store.saveModel(this);
+            lastGlideWord = "";
+        }
         if (translateMode) {
             String s = translateBuffer.toString();
             int n = Brain.wordDeleteCount(s);
@@ -1165,8 +1484,8 @@ public class KeyboardService extends InputMethodService {
         }
         InputConnection ic = getCurrentInputConnection();
         if (ic == null) return;
-        CharSequence before = ic.getTextBeforeCursor(80, 0);
-        int n = Brain.wordDeleteCount(before == null ? "" : before.toString());
+        CharSequence before = ic.getTextBeforeCursor(240, 0);
+        int n = Smart.smartWordDelete(before == null ? "" : before.toString());
         if (n > 0) ic.deleteSurroundingText(n, 0);
         currentWord.setLength(0);
         buildToolbar();
@@ -1205,6 +1524,37 @@ public class KeyboardService extends InputMethodService {
         }
         InputConnection ic = getCurrentInputConnection();
         if (ic == null) return;
+        if (smartAllowed() && s.length() == 1) {
+            char c = s.charAt(0);
+            CharSequence beforeCs = ic.getTextBeforeCursor(2, 0);
+            String before = beforeCs == null ? "" : beforeCs.toString();
+            if (Smart.stripSpaceBefore(c) && before.endsWith(" ")
+                    && currentWord.length() == 0) {
+                ic.deleteSurroundingText(1, 0); // "hola ." -> "hola."
+                before = before.substring(0, before.length() - 1);
+            }
+            if (Character.isLetter(c) && before.length() > 0
+                    && Smart.spaceAfter(before.charAt(before.length() - 1))
+                    && currentWord.length() == 0
+                    && !(before.endsWith(".") && before.length() > 1
+                        && Character.isDigit(before.charAt(before.length() - 2)))) {
+                ic.commitText(" ", 1); // "hola,que" -> "hola, que"
+            }
+            if (",.;:!?".indexOf(c) >= 0 && currentWord.length() > 1) {
+                String fix = smartFix(currentWord.toString());
+                if (fix != null && !fix.equals(currentWord.toString())) {
+                    ic.deleteSurroundingText(currentWord.length(), 0);
+                    String fixed = wordCapitalized && !fix.isEmpty()
+                            ? Character.toUpperCase(fix.charAt(0)) + fix.substring(1) : fix;
+                    ic.commitText(fixed, 1);
+                    lastFixOriginal = currentWord.toString();
+                    lastFixCorrected = fixed;
+                    currentWord.setLength(0);
+                    currentWord.append(fix);
+                }
+            }
+            if (Character.isLetter(c)) { lastFixOriginal = ""; lastFixCorrected = ""; }
+        }
         ic.commitText(s, 1);
         undoText = s; undoWasDelete = false;
         if (s.length() == 1 && Character.isLetter(s.charAt(0))) {
@@ -1214,6 +1564,7 @@ public class KeyboardService extends InputMethodService {
             finishWord();
         } else if (".?!".contains(s)) {
             finishWord();
+            phraseWords.clear();
             if (Store.bool(this, "autocap", true)) shift = true;
             render();
             return;
@@ -1230,8 +1581,12 @@ public class KeyboardService extends InputMethodService {
 
     private void finishWord() {
         if (currentWord.length() > 0 && !passwordField) {
-            previousWord = currentWord.toString();
-            Store.learn(this, previousWord);
+            String w = currentWord.toString();
+            // Nombre propio: mayúscula a mitad de frase se aprende tal cual.
+            boolean proper = wordCapitalized && !previousWord.isEmpty();
+            learnWord(proper ? Character.toUpperCase(w.charAt(0)) + w.substring(1) : w,
+                    proper);
+            advanceContext(w);
         }
         currentWord.setLength(0);
     }
@@ -1242,7 +1597,7 @@ public class KeyboardService extends InputMethodService {
         if (translateMode) {
             // Autocorrección también dentro del campo traductor.
             if (Store.bool(this, "autocorrect", true) && currentWord.length() > 1) {
-                String fix = "en".equals(kbLang()) ? Brain.correctionForEn(currentWord.toString()) : Brain.correctionFor(currentWord.toString());
+                String fix = smartFix(currentWord.toString());
                 if (fix != null && !fix.equals(currentWord.toString())
                         && translateBuffer.length() >= currentWord.length()) {
                     translateBuffer.delete(translateBuffer.length() - currentWord.length(),
@@ -1270,15 +1625,55 @@ public class KeyboardService extends InputMethodService {
             return;
         }
         lastSpaceTap = now;
-        if (Store.bool(this, "autocorrect", true) && !passwordField && currentWord.length() > 1) {
-            String fix = "en".equals(kbLang()) ? Brain.correctionForEn(currentWord.toString()) : Brain.correctionFor(currentWord.toString());
-            if (fix != null && !fix.equals(currentWord.toString())) {
+        // La corrección anterior sobrevivió a otro espacio: aceptada.
+        if (!pendingFixCorrected.isEmpty()) {
+            recordCorrection(pendingFixOriginal, pendingFixCorrected, true);
+            pendingFixOriginal = ""; pendingFixCorrected = "";
+        }
+        lastFixOriginal = ""; lastFixCorrected = "";
+        // Atajo/expansión: "dcx" + espacio -> texto completo.
+        if (currentWord.length() >= 2 && !passwordField) {
+            String expansion = Store.model(this).expandShortcut(currentWord.toString());
+            if (expansion != null) {
+                ic.deleteSurroundingText(currentWord.length(), 0);
+                String out = wordCapitalized && !expansion.isEmpty()
+                        ? Character.toUpperCase(expansion.charAt(0)) + expansion.substring(1)
+                        : expansion;
+                ic.commitText(out + " ", 1);
+                pushUndo(out + " ", false);
+                if (canLearn()) {
+                    Store.model(this).learnShortcutUse(currentWord.toString(),
+                            System.currentTimeMillis());
+                    Store.saveModel(this);
+                }
+                String last = out.contains(" ")
+                        ? out.substring(out.lastIndexOf(' ') + 1) : out;
+                advanceContext(last.toLowerCase(Locale.ROOT));
+                currentWord.setLength(0);
+                buildToolbar();
+                return;
+            }
+        }
+        if (currentWord.length() > 1) {
+            String original = currentWord.toString();
+            String fix = smartFix(original);
+            if (fix != null && !fix.equals(original)) {
                 ic.deleteSurroundingText(currentWord.length(), 0);
                 String fixed = wordCapitalized && !fix.isEmpty()
+                        && !Character.isUpperCase(fix.charAt(0))
                         ? Character.toUpperCase(fix.charAt(0)) + fix.substring(1) : fix;
                 ic.commitText(fixed, 1);
+                lastFixOriginal = wordCapitalized && !original.isEmpty()
+                        ? Character.toUpperCase(original.charAt(0)) + original.substring(1)
+                        : original;
+                lastFixCorrected = fixed;
+                pendingFixOriginal = original;
+                pendingFixCorrected = fixed;
                 currentWord.setLength(0);
-                currentWord.append(fix);
+                // Para contexto/aprendizaje, la última palabra de la corrección.
+                String last = fix.contains(" ")
+                        ? fix.substring(fix.lastIndexOf(' ') + 1) : fix;
+                currentWord.append(last.toLowerCase(Locale.ROOT));
             }
         }
         finishWord();
@@ -1300,9 +1695,33 @@ public class KeyboardService extends InputMethodService {
         }
         InputConnection ic = getCurrentInputConnection();
         if (ic == null) return;
+        if (!lastFixCorrected.isEmpty() && currentWord.length() == 0) {
+            CharSequence beforeCs = ic.getTextBeforeCursor(lastFixCorrected.length() + 1, 0);
+            String before = beforeCs == null ? "" : beforeCs.toString();
+            if (before.equals(lastFixCorrected + " ")) {
+                ic.deleteSurroundingText(before.length(), 0);
+                ic.commitText(lastFixOriginal + " ", 1);
+                // Deshacer = rechazo: baja la confianza y no se repite;
+                // su forma original se aprende como palabra suya.
+                recordCorrection(pendingFixOriginal.isEmpty()
+                        ? lastFixOriginal : pendingFixOriginal, lastFixCorrected, false);
+                pendingFixOriginal = ""; pendingFixCorrected = "";
+                if (canLearn()) {
+                    Learn.Model m = Store.model(this);
+                    long nowMs = System.currentTimeMillis();
+                    m.learnWord(lastFixOriginal.toLowerCase(Locale.ROOT), false, nowMs);
+                    m.learnWord(lastFixOriginal.toLowerCase(Locale.ROOT), false, nowMs);
+                    Store.saveModel(this);
+                }
+                lastFixOriginal = ""; lastFixCorrected = "";
+                buildToolbar();
+                return;
+            }
+            lastFixOriginal = ""; lastFixCorrected = "";
+        }
         CharSequence sel = ic.getSelectedText(0);
         if (sel != null && sel.length() > 0) {
-            undoText = sel.toString(); undoWasDelete = true;
+            pushUndo(sel.toString(), true);
             ic.commitText("", 1);
         } else {
             CharSequence before = ic.getTextBeforeCursor(1, 0);
@@ -1315,6 +1734,7 @@ public class KeyboardService extends InputMethodService {
     }
 
     private void onEnter() {
+        if (root != null) buzzConfirm(root);
         if (clipAddMode) { saveNoteClip(); return; }
         if (translateMode) { insertTranslation(); return; }
         InputConnection ic = getCurrentInputConnection();
@@ -1443,16 +1863,16 @@ public class KeyboardService extends InputMethodService {
             {Icons.Kind.CLIPBOARD, "Portapapeles", false, (Runnable) this::openClipboard},
             {Icons.Kind.TRANSLATE, "Traductor", false, (Runnable) this::openTranslator},
             {Icons.Kind.CURSOR, "Editar texto", false, (Runnable) () -> { layout = Layout.CURSOR; render(); }},
-            {Icons.Kind.HAND, "Una mano",
+            {Icons.Kind.PENCIL, "Diccionario", true, (Runnable) this::openSettings},
+            {Icons.Kind.LOCK, Store.incognito(this) ? "Incógnito ✓" : "Incógnito",
                 false, (Runnable) () -> {
-                    String next = "off".equals(one) ? "right" : "right".equals(one) ? "left" : "off";
-                    Store.prefs(this).edit().putString("one_hand", next).apply();
-                    layout = Layout.MENU;
-                    setInputView(onCreateInputView());
-                    layout = Layout.MENU; render();
+                    Store.setBool(this, "incognito", !Store.incognito(this));
+                    toast(Store.incognito(this)
+                            ? "Incógnito: no aprende ni guarda copias"
+                            : "Incógnito apagado");
+                    layout = Layout.LETTERS; render();
                 }},
             {Icons.Kind.MIC, "Voz", false, (Runnable) () -> { layout = Layout.LETTERS; render(); toggleVoice(); }},
-            {Icons.Kind.KEYBOARD, "Símbolos", false, (Runnable) () -> { layout = Layout.SYMBOLS; render(); }},
         };
         String kbH = Store.prefs(this).getString("kb_height", "normal");
         Object[][] page2 = {
@@ -1467,7 +1887,10 @@ public class KeyboardService extends InputMethodService {
             {Icons.Kind.SHARE, "Compartir", false, (Runnable) this::shareKeyboard},
             {Icons.Kind.RESIZE, "Cambiar tamaño",
                 false, (Runnable) () -> {
-                    String next = "normal".equals(kbH) ? "large" : "large".equals(kbH) ? "small" : "normal";
+                    String next = "normal".equals(kbH) ? "large"
+                            : "large".equals(kbH) ? "xlarge"
+                            : "xlarge".equals(kbH) ? "xsmall"
+                            : "xsmall".equals(kbH) ? "small" : "normal";
                     Store.prefs(this).edit().putString("kb_height", next).apply();
                     layout = Layout.MENU;
                     setInputView(onCreateInputView());
@@ -1477,8 +1900,8 @@ public class KeyboardService extends InputMethodService {
             {Icons.Kind.PENCIL, "Autocompletar", false, (Runnable) () -> { menuEditMode = true; render(); }},
             {Icons.Kind.GLOBE, "Siguiente idioma",
                 false, (Runnable) () -> {
-                    Store.prefs(this).edit().putString("kb_lang",
-                            "en".equals(kbLang()) ? "es" : "en").apply();
+                    setKbLang(nextLang());
+                    toast(langLabel());
                     render();
                 }},
         };
@@ -1636,12 +2059,7 @@ public class KeyboardService extends InputMethodService {
 
     // GIF y pegatinas locales: generados en el teléfono, sin internet ni
     // catálogo de Google. Al tocar se inserta el texto/emoji en la app.
-    private static final String[][] GIF_CATS = {
-        {"Buscar", "👋|¡Hola!|😂|¡Jaja!|❤️|Te quiero|🎉|¡Fiesta!|👍|¡Bien!|🔥|¡Brutal!"},
-        {"Incómodo", "😳|Ups…|🙃|Qué pena|😬|Incómodo|🫣|No vi nada|😅|Perdón|🤦|Ay no"},
-        {"Asombro", "😱|¡Wow!|🤯|Increíble|😮|¡No!|⭐|¡Genial!|🚀|¡Vamos!|💥|¡Boom!"},
-        {"DevCenterX", "⌨️|DevCenterX|💻|A programar|💚|Matrix|🛡️|Seguro|⚡|Rápido|🏆|Premium"},
-    };
+    private static final String[][] GIF_CATS = Lexicon.GIF_CATS;
 
     private View gifPanel() {
         LinearLayout box = new LinearLayout(this);
@@ -1769,11 +2187,7 @@ public class KeyboardService extends InputMethodService {
         LinearLayout box = panelShell();
         box.addView(panelHeader(Icons.Kind.STICKER, "Pegatinas",
                 () -> { layout = Layout.MENU; render(); }));
-        String[][] stickers = {
-            {"😎", "¡Brutal!"}, {"🚀", "DevCenterX"}, {"💚", "Matrix"},
-            {"👍", "¡Listo!"}, {"🔥", "¡Vamos!"}, {"⌨️", "Teclado X"},
-            {"🥳", "¡Fiesta!"}, {"💪", "¡Tú puedes!"}, {"⭐", "Premium"},
-        };
+        String[][] stickers = Lexicon.STICKERS;
         GridLayout grid = new GridLayout(this);
         grid.setColumnCount(3);
         for (String[] st : stickers) {
@@ -2106,12 +2520,7 @@ public class KeyboardService extends InputMethodService {
         LinearLayout col = new LinearLayout(this);
         col.setOrientation(LinearLayout.VERTICAL);
         if (emojiTab == 3) {
-            String[][] kaoCats = {
-                {"Clásicos", ":-) ;-) :-D :-P :-O :-|"},
-                {"Sonrisas", "(^_^) (≧▽≦) (◕‿◕) (•‿•) ♥‿♥ (¬‿¬)"},
-                {"Amor", "(づ｡◕‿‿◕｡)づ (ʘ‿ʘ) ♥‿♥ (◕‿◕)"},
-                {"Abrazos", "(づ｡◕‿‿◕｡)づ ¯\\_(ツ)_/¯ (╯°□°)╯ (ง'̀-'́)ง"},
-            };
+            String[][] kaoCats = Lexicon.KAOMOJI_CATS;
             for (String[] kc : kaoCats) {
                 col.addView(emojiSectionTitle(kc[0]));
                 col.addView(emojiGrid(kc[1], 4, true));
@@ -2121,7 +2530,9 @@ public class KeyboardService extends InputMethodService {
             LinearLayout fusion = new LinearLayout(this);
             fusion.setOrientation(LinearLayout.HORIZONTAL);
             fusion.setGravity(Gravity.CENTER_VERTICAL);
-            String[] combos = {"🐶✨", "🐱💚", "😂🔥", "🥳🎉", "💀✨"};
+            java.util.List<String> comboList = Lexicon.fusionCombos();
+            String[] combos = comboList.subList(0, Math.min(5, comboList.size()))
+                    .toArray(new String[0]);
             for (String c : combos) {
                 Button b = key(c, 1, theme.chipFill, theme.keyPressed, theme.onSurface, 22, 16);
                 b.setContentDescription("Fusión " + c);
@@ -2147,15 +2558,20 @@ public class KeyboardService extends InputMethodService {
             fusion.addView(more);
             col.addView(fusion);
             java.util.List<String> recent = Store.recentEmojis(this);
-            col.addView(emojiSectionTitle("Emoji reciente"));
-            col.addView(emojiGrid(recent.isEmpty()
-                    ? "⚠️ 🌹 ✌️ 😳 😂 😀 ❤️ 🔥 👍 🎉 😎 🤔 🙏 💪 ⭐ ✨ 💯 🚀 💡 😍 😴"
-                    : String.join(" ", recent), 7, false));
-            String[] titles = {"Emoticonos y emociones", "Personas y gestos",
-                    "Objetos y comida", "Símbolos"};
-            for (int i = 1; i < EMOJI_CATS.length - 1; i++) {
-                col.addView(emojiSectionTitle(titles[Math.min(i - 1, titles.length - 1)]));
-                col.addView(emojiGrid(EMOJI_CATS[i][1], 7, false));
+            String[][] cats = Lexicon.emojiCats();
+            if (emojiCat == 0) {
+                col.addView(emojiSectionTitle("Emoji reciente"));
+                col.addView(emojiGrid(recent.isEmpty()
+                        ? "⚠️ 🌹 ✌️ 😳 😂 😀 ❤️ 🔥 👍 🎉 😎 🤔 🙏 💪 ⭐ ✨ 💯 🚀 💡 😍 😴"
+                        : String.join(" ", recent), 7, false));
+                // Y la primera categoría completa debajo, sin construir
+                // las 8 a la vez (scroll suave, sin tirones).
+                col.addView(emojiSectionTitle(cats[0][0]));
+                col.addView(emojiGrid(cats[0][1], 7, false));
+            } else {
+                int idx = Math.min(emojiCat - 1, cats.length - 1);
+                col.addView(emojiSectionTitle(cats[idx][0]));
+                col.addView(emojiGrid(cats[idx][1], 7, false));
             }
         }
         scroll.addView(col);
@@ -2200,6 +2616,10 @@ public class KeyboardService extends InputMethodService {
                     return;
                 }
                 Store.addRecentEmoji(this, e);
+                if (canLearn()) {
+                    Store.model(this).learnEmoji(previousWord, e, System.currentTimeMillis());
+                    Store.saveModel(this);
+                }
                 if (translateMode) {
                     translateBuffer.append(e);
                     buildToolbar();
@@ -3085,13 +3505,20 @@ public class KeyboardService extends InputMethodService {
         }
     }
 
+    private void pushUndo(String text, boolean wasDelete) {
+        if (text == null || text.isEmpty() || passwordField) return;
+        undoStack.push(new String[]{text, wasDelete ? "1" : "0"});
+        while (undoStack.size() > 20) undoStack.removeLast();
+        undoText = text; undoWasDelete = wasDelete;
+    }
     private void undoLast() {
         InputConnection ic = getCurrentInputConnection();
-        if (ic == null || undoText.isEmpty()) { toast("Nada que deshacer"); return; }
-        if (undoWasDelete) ic.commitText(undoText, 1);
-        else ic.deleteSurroundingText(undoText.length(), 0);
+        if (ic == null || undoStack.isEmpty()) { toast("Nada que deshacer"); return; }
+        String[] last = undoStack.pop();
+        if ("1".equals(last[1])) ic.commitText(last[0], 1);
+        else ic.deleteSurroundingText(last[0].length(), 0);
         toast("Deshecho");
-        undoText = "";
+        undoText = undoStack.isEmpty() ? "" : undoStack.peek()[0];
         layout = Layout.LETTERS;
         render();
     }
@@ -3148,6 +3575,12 @@ public class KeyboardService extends InputMethodService {
                         } else {
                             InputConnection ic = getCurrentInputConnection();
                             if (ic != null) ic.commitText(spoken + " ", 1);
+                            if (canLearn()) {
+                                for (String w : spoken.split("\\s+")) {
+                                    learnWord(w.toLowerCase(Locale.ROOT), false);
+                                    advanceContext(w.toLowerCase(Locale.ROOT));
+                                }
+                            }
                         }
                     }
                     render();
@@ -3197,19 +3630,41 @@ public class KeyboardService extends InputMethodService {
     }
 
     private void buzz(View v) {
+        // Sonido agradable y bajito, ajustable/apagable.
         if (Store.bool(this, "sound", false)) {
             try {
                 AudioManager am = (AudioManager) getSystemService(Context.AUDIO_SERVICE);
-                if (am != null) am.playSoundEffect(AudioManager.FX_KEYPRESS_STANDARD, 0.35f);
+                String sl = Store.prefs(this).getString("sound_level", "normal");
+                float vol = "suave".equals(sl) ? 0.15f : "fuerte".equals(sl) ? 0.6f : 0.32f;
+                if (am != null) am.playSoundEffect(AudioManager.FX_KEYPRESS_STANDARD, vol);
             } catch (Exception ignored) { }
         }
         if (!Store.bool(this, "vibration", true)) return;
-        v.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP);
+        // Háptica fina: pulso corto con amplitud según nivel, sin zumbido largo.
+        String vl = Store.prefs(this).getString("vib_level", "normal");
+        int amp = "suave".equals(vl) ? 45 : "fuerte".equals(vl) ? 170 : 95;
+        long ms = "suave".equals(vl) ? 5 : "fuerte".equals(vl) ? 14 : 8;
         try {
             Vibrator vib = (Vibrator) getSystemService(Context.VIBRATOR_SERVICE);
             if (vib != null && vib.hasVibrator())
-                vib.vibrate(VibrationEffect.createOneShot(8, VibrationEffect.DEFAULT_AMPLITUDE));
-        } catch (Exception ignored) { }
+                vib.vibrate(VibrationEffect.createOneShot(ms, amp));
+            else v.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP);
+        } catch (Exception ignored) {
+            try { v.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP); }
+            catch (Exception ignored2) { }
+        }
+    }
+    /** Enter/check satisfactorio: pulso un poco más presente, sutil. */
+    private void buzzConfirm(View v) {
+        buzz(v);
+        if (!Store.bool(this, "vibration", true) || !feelOn()) return;
+        handler.postDelayed(() -> {
+            try {
+                Vibrator vib = (Vibrator) getSystemService(Context.VIBRATOR_SERVICE);
+                if (vib != null && vib.hasVibrator())
+                    vib.vibrate(VibrationEffect.createOneShot(12, 130));
+            } catch (Exception ignored) { }
+        }, 45);
     }
 
     private void toast(String msg) {
