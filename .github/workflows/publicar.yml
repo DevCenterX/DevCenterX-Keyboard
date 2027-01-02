@@ -43,17 +43,17 @@ jobs:
           if git diff --cached --quiet; then
             echo "Capturas sin cambios"
           else
-            git commit -m "Añadir capturas v5.0.0 del teclado [skip ci]"
+            git commit -m "Añadir capturas v6.1.0 del teclado [skip ci]"
             git push
           fi
       - name: Publicar release con el APK
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          if gh release view v5.0.0 >/dev/null 2>&1; then
-            gh release upload v5.0.0 DevCenterX-Teclado.apk --clobber
+          if gh release view v6.1.0 >/dev/null 2>&1; then
+            gh release upload v6.1.0 DevCenterX-Teclado.apk --clobber
           else
-            gh release create v5.0.0 DevCenterX-Teclado.apk \
-              --title "Teclado DevCenterX 5.0.0 Matrix" --latest \
-              --notes "Teclado DevCenterX 5.0.0 Matrix: fondo oficial, paneles fluidos sin aplastar, menu, portapapeles, traductor, emojis, GIF y pegatinas locales, voz es-MX, iconos Phosphor. Sin internet, sin cuenta ni anuncios. Instala el APK, activa el teclado y elígelo en Ajustes."
+            gh release create v6.1.0 DevCenterX-Teclado.apk \
+              --title "Teclado DevCenterX 6.1.0 Matrix inteligente" --latest \
+              --notes "Teclado DevCenterX 6.1.0 Matrix inteligente: se entrena solo con tu uso, autocorreccion y prediccion locales, miles de palabras, traducciones y emojis, placer al escribir sin trabarse, responsive probado en miles de tamanos de dispositivo, portapapeles, traductor, GIF y pegatinas locales, voz es-MX, iconos Phosphor. Sin internet, sin cuenta ni anuncios. Instala el APK, activa el teclado y elígelo en Ajustes."
           fi
